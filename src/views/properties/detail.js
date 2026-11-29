@@ -7,7 +7,7 @@ import { openMenu } from '../../ui/menu.js';
 import { confirmDialog } from '../../ui/dialog.js';
 import { navigate, setQuery } from '../../ui/router.js';
 import { toast } from '../../ui/toast.js';
-import { formatAddress, mapsUrl, displayName, pluralize } from '../../core/format.js';
+import { formatAddress, displayName, pluralize } from '../../core/format.js';
 import { propertyTypeLabel, propertyGroup } from '../../core/settings.js';
 import { leaseStatus, monthlyRent, effectiveEnd } from '../../core/leases.js';
 import { kindLabel, txTotal } from '../../core/ledger.js';
@@ -114,7 +114,6 @@ export function render(ctx) {
     const leases = store.all('leases').filter((l) => l.propertyId === p.id);
     const ends = upcomingEnds(leases, 90);
     const openWO = store.all('workOrders').filter((w) => w.propertyId === p.id && OPEN_WORK_ORDER.has(w.status));
-    const map = mapsUrl(p.address);
 
     const figures = h(
       'div.stats.rn-stats',
@@ -131,7 +130,7 @@ export function render(ctx) {
         'div.card-body.stack',
         kvList([
           ['Type', `${propertyTypeLabel(p.type)} (${propertyGroup(p.type).toLowerCase()})`],
-          ['Address', h('span', formatAddress(p.address) || 'No address', map ? [' ', h('a', { href: map, target: '_blank', rel: 'noopener noreferrer' }, 'Map')] : null)],
+          ['Address', h('span', formatAddress(p.address) || 'No address')],
           ['Year built', p.yearBuilt ? String(p.yearBuilt) : ''],
           ['Manager', lookup.member(p.managerId)?.name || h('span.subtle', 'No manager assigned')],
           ['Description', p.description || ''],

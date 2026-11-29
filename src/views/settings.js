@@ -10,13 +10,11 @@ import { getThemeMode, setThemeMode } from '../ui/theme.js';
 import { LEASE_TYPES } from '../core/settings.js';
 import { bankAccounts } from '../core/accounts.js';
 import { money } from './common.js';
-import { teamAccessCard } from './team-access.js';
 import { teamSection } from './settings/team.js';
-import { dataSection } from './settings/data.js';
 import { listsSection } from './settings/lists.js';
 import pkg from '../../package.json';
 
-const REPO_URL = 'https://github.com/heyputer/everything';
+const REPO_URL = 'https://github.com/CC-David-CC/property-management';
 
 export const SECTIONS = [
   { id: 'company', label: 'Company', icon: 'building' },
@@ -25,23 +23,20 @@ export const SECTIONS = [
   { id: 'late-fees', label: 'Late fees', icon: 'percent' },
   { id: 'lists', label: 'Lists', icon: 'list' },
   { id: 'team', label: 'Team members', icon: 'users' },
-  { id: 'access', label: 'Team sign-in', icon: 'lock' },
   { id: 'appearance', label: 'Appearance', icon: 'palette' },
-  { id: 'data', label: 'Data and backup', icon: 'database' },
   { id: 'about', label: 'About', icon: 'info' },
 ];
 
 export function render(ctx) {
-  const sections=app.env==='webos'?SECTIONS.filter(s=>!['access','data'].includes(s.id)):SECTIONS;
-  const section = sections.some((s) => s.id === ctx.params.section) ? ctx.params.section : 'company';
+  const section = SECTIONS.some((s) => s.id === ctx.params.section) ? ctx.params.section : 'company';
   const meta = SECTIONS.find((s) => s.id === section);
   // Forms are not live: a sync must never wipe what someone is typing.
-  const WATCH = { team: ['team'], data: ['properties', 'units', 'leases', 'tenants', 'owners', 'vendors', 'transactions', 'accounts', 'settings'], lists: [] };
+  const WATCH = { team: ['team'] };
   const content = ctx.live(() => RENDER[section](), WATCH[section] || []);
   const nav = h(
     'nav.settings-nav',
     { 'aria-label': 'Settings sections' },
-    sections.map((s) => h('a', { href: `#/settings/${s.id}`, 'aria-current': s.id === section ? 'page' : null }, icon(s.icon, 17), s.label)),
+    SECTIONS.map((s) => h('a', { href: `#/settings/${s.id}`, 'aria-current': s.id === section ? 'page' : null }, icon(s.icon, 17), s.label)),
   );
   requestAnimationFrame(() => nav.querySelector('[aria-current]')?.scrollIntoView?.({ inline: 'center', block: 'nearest' }));
   return {
@@ -64,7 +59,7 @@ function autoCard({ title, intro, body, collect, after }) {
     const patch = collect(form);
     if (!patch) return;
     app.store.saveSettings(patch);
-    status.replaceChildren(icon('check', 14), 'Saved');
+    status.replaceChildren(icon('check', 14), 'Applied');
     clearTimeout(timer);
     timer = setTimeout(() => status.replaceChildren(), 1800);
   });
@@ -254,14 +249,6 @@ function appearanceSection() {
   );
 }
 
-function accessSection() {
-  return h(
-    'div.stack.settings-stack',
-    h('p.subtle.settings-lead', 'Let property managers, leasing agents and bookkeepers sign in with their own Puter accounts and work on the same company. Everyone sees the same properties, leases and books.'),
-    teamAccessCard(),
-  );
-}
-
 function aboutSection() {
   return h(
     'section.card',
@@ -269,12 +256,11 @@ function aboutSection() {
     h(
       'div.card-body.stack',
       h('div.row', h('img', { src: './icons/icon-192.png', alt: '', width: 48, height: 48, style: { borderRadius: '12px' } }), h('div', h('div.about-name', 'Property Management'), h('div.subtle', `Version ${pkg.version} · Early alpha`))),
-      h('p.muted', 'Free and open-source property management: properties, leases, rent, accounting, maintenance and reports. Part of the Everything project, built with plain JavaScript and Puter.'),
+      h('p.muted', 'Free and open-source property management: properties, leases, rent, accounting, maintenance and reports. Save your editable portfolio in WebOS My files.'),
       h('div.notice.warning', icon('warning'), h('span', 'This app is in early development. Features may change and data could be lost, so keep backups and do not use it for real tenant, lease or accounting records yet.')),
       h(
         'div.row.wrap',
         h('a.btn', { href: REPO_URL, target: '_blank', rel: 'noopener noreferrer' }, icon('github', 16), 'Source code on GitHub'),
-        h('a.btn.ghost', { href: 'https://developer.puter.com', target: '_blank', rel: 'noopener noreferrer' }, 'Powered by Puter', icon('external', 14)),
       ),
       h('h3.about-sub', 'Open-source components'),
       h('ul.about-list', h('li', 'Lucide icons, ISC license')),
@@ -289,7 +275,6 @@ const RENDER = {
   'late-fees': lateFeesSection,
   lists: listsSection,
   team: teamSection,
-  ...(import.meta.env.PROD ? {} : {access:accessSection,data:dataSection}),
   appearance: appearanceSection,
 
   about: aboutSection,

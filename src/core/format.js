@@ -51,11 +51,6 @@ export function shortAddress(a) {
   return [a.street, a.city].filter(Boolean).join(', ');
 }
 
-export function mapsUrl(a) {
-  const q = formatAddress(a);
-  return q ? `https://www.openstreetmap.org/search?query=${encodeURIComponent(q)}` : null;
-}
-
 export function primaryPhone(p) {
   return (p?.phones || []).find(Boolean) || '';
 }

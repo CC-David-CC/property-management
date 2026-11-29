@@ -4,9 +4,6 @@
  *
  *   composeEmail({ to: [{ name, email }], subject, body, related: { leaseId, propertyId, tenantId, ... }, template })
  *
- * Sends through the app's email worker when it is reachable; otherwise the
- * message can be opened in the user's own email app or copied. Every
- * message, sent or not, is kept in the communication log.
  */
 import { h, uniqueId } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
@@ -17,9 +14,8 @@ import { toast } from '../ui/toast.js';
 import { displayName, matches, personName } from '../core/format.js';
 import { formatDate } from '../core/dates.js';
 import { monthlyRent, leaseStatus, rentItem } from '../core/leases.js';
-import { newId } from '../core/ids.js';
 import { money } from './common.js';
-import { sendEmail, mailerAvailable, describeResult, recipientResults, mailtoHref, isEmail, MAX_TOTAL_RECIPIENTS, MAX_SUBJECT_CHARS, MAX_BODY_CHARS } from '../mailer.js';
+import { isEmail, MAX_TOTAL_RECIPIENTS, MAX_SUBJECT_CHARS, MAX_BODY_CHARS } from '../core/message-fields.js';
 
 /** Everyone with an email address, for the recipient picker. */
 export function contactOptions(store = app.store, today = app.today()) {
@@ -96,7 +92,7 @@ export function logMessage(rec) {
   return app.store.put('messages', { at: new Date().toISOString(), by: app.user?.username || (app.demo ? 'Demo user' : ''), ...rec });
 }
 
-export function composeEmail({ to = [], subject = '', body = '', related = {}, template = null, title = 'New email', id = null, kind = 'email' } = {}) {
+export function composeEmail({ to = [], subject = '', body = '', related = {}, template = null, title = 'Draft email', kind = 'email' } = {}) {
   const store = app.store;
   const lease = related.leaseId ? store.get('leases', related.leaseId) : null;
   const recipients = [];
@@ -105,7 +101,7 @@ export function composeEmail({ to = [], subject = '', body = '', related = {}, t
     if (!r?.email || !isEmail(r.email)) return false;
     if (recipients.some((x) => keyOf(x) === keyOf(r))) return true;
     if (recipients.length >= MAX_TOTAL_RECIPIENTS) {
-      toast(`Send to at most ${MAX_TOTAL_RECIPIENTS} people at once.`, { type: 'error' });
+      toast(`Choose at most ${MAX_TOTAL_RECIPIENTS} people at once.`, { type: 'error' });
       return false;
     }
     recipients.push({ name: r.name || '', email: r.email.trim(), ...(r.tenantId ? { tenantId: r.tenantId } : {}) });
@@ -194,7 +190,6 @@ export function composeEmail({ to = [], subject = '', body = '', related = {}, t
   templateSel.addEventListener('change', () => applyTemplate(templateSel.value));
   if (template || (!subject && !body)) applyTemplate(template || 'general');
 
-  const canSend = mailerAvailable() && !app.demo;
   const messageBase = () => ({
     kind,
     subject: subjectIn.value.trim(),
@@ -230,11 +225,7 @@ export function composeEmail({ to = [], subject = '', body = '', related = {}, t
 
   return new Promise((resolve) => {
     let result = null;
-    let busy = false;
     picker.input.id = uniqueId('compose-to');
-    // One id for the message, kept across retries, so a failed send that is
-    // retried updates its log entry and the worker can skip duplicates.
-    const msgId = id || newId();
     openDialog({
       title,
       size: 'wide',
@@ -245,17 +236,12 @@ export function composeEmail({ to = [], subject = '', body = '', related = {}, t
           h('div.field', h('label', { for: picker.input.id }, 'To'), chipList, picker),
           h('div.form-grid', field('Template', templateSel), h('div')),
           field('Subject', subjectIn),
-          field('Message', bodyIn, { hint: 'Plain text. Each person receives their own copy and cannot see the other recipients.' }),
-          !canSend
-            ? h('div.notice', icon('info'), h('span', app.demo ? 'Email is not sent from the sample portfolio. Use Open in email app or Copy, or Save to log.' : 'Email sending is not available right now. Open the message in your email app or copy it; it is still saved to the log.'))
-            : null,
+          field('Message', bodyIn, { hint: 'Save the draft to the communication log or copy its text.' }),
           status,
         ),
       footer: ({ close }) => {
-        const sendBtn = h('button.btn.primary', { type: 'button', disabled: !canSend || null }, icon('send', 16), 'Send');
-        const mailtoBtn = h('button.btn', { type: 'button' }, icon('external', 16), h('span.hide-mobile', 'Open in email app'), h('span.show-mobile', 'Email app'));
         const copyBtn = h('button.btn.ghost', { type: 'button' }, icon('copy', 16), 'Copy');
-        const logBtn = !canSend ? h('button.btn.ghost', { type: 'button' }, icon('archive', 16), 'Save to log') : null;
+        const logBtn = h('button.btn.primary', { type: 'button' }, icon('archive', 16), 'Save to log');
 
         copyBtn.addEventListener('click', async () => {
           try {
@@ -265,46 +251,13 @@ export function composeEmail({ to = [], subject = '', body = '', related = {}, t
             toast('Could not copy. Select the text and copy it instead.', { type: 'error' });
           }
         });
-        mailtoBtn.addEventListener('click', () => {
-          if (!validate()) return;
-          result = logMessage({ ...messageBase(), status: 'logged', note: 'Opened in email app' });
-          location.href = mailtoHref({ to: recipients, subject: subjectIn.value, body: bodyIn.value });
-          close();
-        });
-        logBtn?.addEventListener('click', () => {
+        logBtn.addEventListener('click', () => {
           if (!validate()) return;
           result = logMessage({ ...messageBase(), status: 'logged' });
           close();
           toast('Saved to the communication log');
         });
-        sendBtn.addEventListener('click', async () => {
-          if (busy || !validate()) return;
-          busy = true;
-          sendBtn.disabled = true;
-          status.textContent = recipients.length > 5 ? `Sending to ${recipients.length} people...` : 'Sending...';
-          const base = messageBase();
-          try {
-            const out = await sendEmail({
-              id: msgId,
-              kind,
-              to: recipients,
-              subject: base.subject,
-              body: base.body,
-              senderName: app.settings().company?.name || '',
-              replyTo: app.settings().company?.email || '',
-            });
-            const summary = describeResult(out);
-            result = logMessage({ ...base, id: msgId, status: summary.ok ? 'sent' : 'failed', results: recipientResults(out), error: summary.ok && !summary.partial ? '' : summary.message });
-            close();
-            toast(summary.message, { type: !summary.ok ? 'error' : summary.partial ? 'info' : 'success', ...(summary.partial ? { duration: 8000 } : {}) });
-          } catch (err) {
-            busy = false;
-            sendBtn.disabled = false;
-            status.textContent = err.message;
-            result = logMessage({ ...base, id: msgId, status: 'failed', error: err.message });
-          }
-        });
-        return [copyBtn, logBtn, h('div.spacer'), h('button.btn.ghost.hide-mobile', { type: 'button', onClick: () => close() }, 'Cancel'), ...(app.env==='webos' ? [] : [mailtoBtn,sendBtn])];
+        return [copyBtn, logBtn, h('div.spacer'), h('button.btn.ghost.hide-mobile', { type: 'button', onClick: () => close() }, 'Cancel')];
       },
       initialFocus: recipients.length ? (subject ? 'textarea' : 'input[name="subject"]') : '.combo input',
     });

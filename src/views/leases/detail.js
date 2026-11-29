@@ -228,12 +228,12 @@ export function render(ctx) {
         ),
       );
     } else if (st === 'declined') {
-      content = h('div.stack', h('p', 'The tenant does not plan to renew.', renewal.notes ? h('span.subtle', ` ${renewal.notes}`) : null), h('div.ls-quick', h('button.btn.sm.primary', { type: 'button', onClick: () => moveOutDialog(lease) }, 'Record move-out'), h('button.btn.sm', { type: 'button', onClick: () => offerDialog(lease) }, 'Send an offer instead')));
+      content = h('div.stack', h('p', 'The tenant does not plan to renew.', renewal.notes ? h('span.subtle', ` ${renewal.notes}`) : null), h('div.ls-quick', h('button.btn.sm.primary', { type: 'button', onClick: () => moveOutDialog(lease) }, 'Record move-out'), h('button.btn.sm', { type: 'button', onClick: () => offerDialog(lease) }, 'Record an offer instead')));
     } else {
       content = h(
         'div.stack',
         h('p', left !== null ? `The term ends in ${left} ${left === 1 ? 'day' : 'days'}. ` : 'The fixed term has ended. ', lease.type === 'fixed-rollover' ? 'After that it continues month to month.' : 'After that the lease ends.'),
-        h('div.ls-quick', h('button.btn.sm.primary', { type: 'button', onClick: () => offerDialog(lease) }, icon('send', 14), 'Send renewal offer'), h('a.btn.sm', { href: `#/leases/new?renews=${lease.id}` }, 'Renew now'), h('button.btn.sm.ghost', { type: 'button', onClick: () => declineRenewal(lease) }, 'Not renewing')),
+        h('div.ls-quick', h('button.btn.sm.primary', { type: 'button', onClick: () => offerDialog(lease) }, icon('send', 14), 'Record renewal offer'), h('a.btn.sm', { href: `#/leases/new?renews=${lease.id}` }, 'Renew now'), h('button.btn.sm.ghost', { type: 'button', onClick: () => declineRenewal(lease) }, 'Not renewing')),
       );
     }
     return card({ title: 'Renewal', actions: renewedBy ? null : statusPill(st), body: content });

@@ -221,35 +221,6 @@ describe('every workspace screen renders on the sample portfolio', () => {
     expect(withFuture.recipients.length).toBeGreaterThan(maple.recipients.length);
   });
 
-  it('trying a send again keeps the message, so people who have it are skipped', async () => {
-    const { composeEmail } = await import('../src/views/compose.js');
-    const store = ctx.app.store;
-    const payloads = [];
-    const saved = { puter: globalThis.puter, demo: ctx.app.demo };
-    globalThis.puter = {
-      workers: {
-        exec: async (url, init) => {
-          const p = JSON.parse(init.body);
-          payloads.push(p);
-          return { ok: true, status: 200, json: async () => ({ ok: true, sent: 1, results: [{ email: 'pat@example.com', status: 'skipped', reason: 'already_sent' }, { email: 'sam@example.com', status: 'sent' }] }) };
-        },
-      },
-    };
-    ctx.app.demo = false;
-    try {
-      const done = composeEmail({ to: [{ name: 'Pat', email: 'pat@example.com' }, { name: 'Sam', email: 'sam@example.com' }], subject: 'Water off', body: 'Thursday', id: 'msg-earlier', kind: 'announcement', title: 'Try again' });
-      const dlg = document.querySelector('dialog[open]');
-      [...dlg.querySelectorAll('button')].find((b) => /^Send/.test(b.textContent.trim())).click();
-      const msg = await done;
-      expect(payloads[0].message).toMatchObject({ id: 'msg-earlier', kind: 'announcement' });
-      expect(msg).toMatchObject({ id: 'msg-earlier', kind: 'announcement', status: 'sent' });
-      expect(store.get('messages', 'msg-earlier').results.map((r) => r.status)).toEqual(['sent', 'sent']);
-    } finally {
-      globalThis.puter = saved.puter;
-      ctx.app.demo = saved.demo;
-    }
-  });
-
   it('shows a renewal as a renewal, not a move-in and a lease ending', async () => {
     const { calendarItems } = await import('../src/views/calendar.js');
     const store = ctx.app.store;
@@ -262,13 +233,14 @@ describe('every workspace screen renders on the sample portfolio', () => {
     expect(mine.map((i) => i.title.split(':')[0])).toEqual(['Renewal starts']);
   });
 
-  it('logs a message from the compose dialog in the demo', async () => {
+  it('logs a message from the local compose dialog', async () => {
     const { composeEmail } = await import('../src/views/compose.js');
     const store = ctx.app.store;
     const n = store.all('messages').length;
     const done = composeEmail({ to: [{ name: 'Pat', email: 'pat@example.com' }], subject: 'Hello', body: 'Testing' });
     const dlg = document.querySelector('dialog[open]');
     const save = [...dlg.querySelectorAll('button')].find((b) => b.textContent.includes('Save to log'));
+    expect([...dlg.querySelectorAll('button')].some(b => /^Send$|Open in email app/i.test(b.textContent.trim()))).toBe(false);
     save.click();
     const msg = await done;
     expect(msg.status).toBe('logged');

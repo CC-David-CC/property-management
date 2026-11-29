@@ -1,12 +1,12 @@
 /**
  * Communication: a log of every email, announcement, letter and call note,
- * plus composing new ones. Announcements go to every current tenant of one
+ * plus drafting new ones. Announcements can cover current tenants of one
  * property or of the whole portfolio.
  */
 import { h } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
 import { app, lookup } from '../app.js';
-import { pageHeader, searchBox, chips, dataTable, emptyState, statusPill, field, textInput, textarea, select, segmented } from '../ui/components.js';
+import { pageHeader, searchBox, chips, dataTable, emptyState, statusPill, field, textInput, textarea , select } from '../ui/components.js';
 import { openDialog, confirmDialog } from '../ui/dialog.js';
 import { openMenu } from '../ui/menu.js';
 import { toast } from '../ui/toast.js';
@@ -14,10 +14,9 @@ import { setQuery } from '../ui/router.js';
 import { formatDate, timeAgo } from '../core/dates.js';
 import { matches, personName, displayName, pluralize } from '../core/format.js';
 import { leaseStatus } from '../core/leases.js';
-import { newId } from '../core/ids.js';
 import { propertySelect, rememberSort, saveSort } from './common.js';
 import { composeEmail, logMessage } from './compose.js';
-import { sendEmail, mailerAvailable, describeResult, recipientResults, MAX_SUBJECT_CHARS, MAX_BODY_CHARS } from '../mailer.js';
+import { MAX_SUBJECT_CHARS, MAX_BODY_CHARS } from '../core/message-fields.js';
 
 export const MESSAGE_KINDS = [
   { id: 'email', label: 'Email', icon: 'mail' },
@@ -243,14 +242,11 @@ export function messageDialog(id) {
               type: 'button',
               onClick: () => {
                 close();
-                // Trying again keeps the message's id, so people who already
-                // received it are skipped; sending again is a fresh send.
-                const retry = m.status === 'failed' || !!m.error;
-                composeEmail({ to: (m.to || []).filter((r) => r.email), subject: m.subject, body: m.body, related: { leaseId: m.leaseId, propertyId: m.propertyId }, title: retry ? 'Try again' : 'Send again', id: retry ? m.id : null, kind: m.kind });
+                composeEmail({ to: (m.to || []).filter((r) => r.email), subject: m.subject, body: m.body, related: { leaseId: m.leaseId, propertyId: m.propertyId }, title: 'Duplicate draft', kind: m.kind });
               },
             },
             icon('copy', 16),
-            m.status === 'failed' || m.error ? 'Try again' : 'Send again',
+            'Duplicate draft',
           )
         : null,
       h('button.btn.primary', { type: 'button', onClick: () => close() }, 'Done'),
@@ -265,17 +261,6 @@ export function announcementDialog({ propertyId = '' } = {}) {
   const future = h('input', { type: 'checkbox', id: 'ann-future' });
   const subject = textInput({ name: 'subject', placeholder: 'e.g. Water shutoff Thursday morning', maxlength: MAX_SUBJECT_CHARS });
   const body = textarea({ name: 'body', rows: 8, placeholder: 'What residents need to know', maxlength: MAX_BODY_CHARS });
-  const canEmail = mailerAvailable() && !app.demo;
-  const delivery = segmented({
-    label: 'Delivery',
-    value: canEmail ? 'email' : 'log',
-    items: [
-      { value: 'email', label: 'Email each tenant', icon: 'mail' },
-      { value: 'log', label: 'Log only', icon: 'archive' },
-    ],
-    onChange: (v) => (deliveryValue = v),
-  });
-  let deliveryValue = canEmail ? 'email' : 'log';
   const audience = h('p.ann-audience', { role: 'status', 'aria-live': 'polite' });
   const err = h('p.form-error', { role: 'alert' });
   const describe = () => {
@@ -293,47 +278,24 @@ export function announcementDialog({ propertyId = '' } = {}) {
     size: 'wide',
     body: h(
       'div.stack',
-      h('div.form-grid', field('Send to tenants of', prop), h('div.field.check-field', h('label.check', future, h('span', 'Include future tenants')))),
+      h('div.form-grid', field('Select tenants of', prop), h('div.field.check-field', h('label.check', future, h('span', 'Include future tenants')))),
       audience,
       field('Subject', subject, { required: true }),
       field('Message', body, { required: true }),
-      h('div.field', h('span.field-label', 'Delivery'), delivery, !canEmail ? h('span.hint', app.demo ? 'Email is not sent from the sample portfolio.' : 'Email sending is not available right now, so the announcement is logged only.') : null),
       err,
     ),
     footer: ({ close }) => {
-      const btn = h('button.btn.primary', { type: 'button' }, icon('megaphone', 16), 'Post announcement');
+      const btn = h('button.btn.primary', { type: 'button' }, icon('megaphone', 16), 'Save announcement to log');
       const fail = (text, el) => {
         err.textContent = text;
         el?.focus();
       };
-      // One id for the whole dialog: posting again after a timeout or an
-      // error skips tenants who already received the identical message.
-      const id = newId();
-      btn.addEventListener('click', async () => {
+      btn.addEventListener('click', () => {
         if (!subject.value.trim()) return fail('Add a subject.', subject);
         if (!body.value.trim()) return fail('Write a message.', body);
         const { recipients } = announcementAudience(store, { propertyId: prop.value || null, includeFuture: future.checked, today: app.today() });
-        if (!recipients.length) return fail('There are no tenants to send this to.', prop);
-        const base = { id, kind: 'announcement', subject: subject.value.trim(), body: body.value, to: recipients, propertyId: prop.value || null };
-        if (deliveryValue === 'email' && canEmail) {
-          const emailable = recipients.filter((r) => r.email);
-          if (!emailable.length) return fail('None of these tenants have an email address.');
-          btn.disabled = true;
-          err.textContent = '';
-          audience.textContent = `Sending to ${pluralize(emailable.length, 'tenant')}...`;
-          try {
-            const out = await sendEmail({ id, kind: 'announcement', to: emailable, subject: base.subject, body: base.body, senderName: app.settings().company?.name || '', replyTo: app.settings().company?.email || '' });
-            const summary = describeResult(out);
-            logMessage({ ...base, status: summary.ok ? 'sent' : 'failed', results: recipientResults(out), error: summary.ok && !summary.partial ? '' : summary.message });
-            close();
-            toast(summary.message, { type: !summary.ok ? 'error' : summary.partial ? 'info' : 'success', ...(summary.partial ? { duration: 8000 } : {}) });
-          } catch (e) {
-            btn.disabled = false;
-            err.textContent = e.message;
-            logMessage({ ...base, status: 'failed', error: e.message });
-          }
-          return;
-        }
+        if (!recipients.length) return fail('Choose a property with tenants.', prop);
+        const base = { kind: 'announcement', subject: subject.value.trim(), body: body.value, to: recipients, propertyId: prop.value || null };
         logMessage({ ...base, status: 'logged' });
         close();
         toast(`Announcement logged for ${pluralize(recipients.length, 'tenant')}`);

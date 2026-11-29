@@ -40,7 +40,7 @@ export function teamSection() {
           : emptyState({ compact: true, icon: 'users', title: 'Add your team', text: 'Assign work orders, tasks and inspections to people, and choose a property manager for each property.', actions: [h('button.btn.primary', { type: 'button', onClick: () => memberDialog() }, icon('user-plus', 16), 'Add member')], headingLevel: 3 }),
       ),
     ),
-    h('p.subtle.settings-lead', 'Team members are the people you assign work to. To let them sign in and use the app themselves, turn on team sign-in.', ' ', h('a', { href: '#/settings/access' }, 'Team sign-in')),
+    h('p.subtle.settings-lead', 'Record the people you assign work to in this portfolio.'),
   );
 }
 

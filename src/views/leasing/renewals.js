@@ -89,7 +89,7 @@ export function render(ctx) {
 function renewalCard(r, status, today) {
   const l = r.lease;
   const actions = [];
-  if (status === 'not-started') actions.push(h('button.btn.sm.primary', { type: 'button', onClick: () => offerDialog(l) }, 'Send offer'));
+  if (status === 'not-started') actions.push(h('button.btn.sm.primary', { type: 'button', onClick: () => offerDialog(l) }, 'Record offer'));
   if (status === 'offered') actions.push(h('button.btn.sm.primary', { type: 'button', onClick: () => accept(l) }, 'Accepted'));
   if (status === 'accepted' && !r.renewed) actions.push(h('a.btn.sm.primary', { href: `#/leases/new?renews=${l.id}` }, 'Create renewal lease'));
   if (r.renewed) actions.push(h('a.btn.sm', { href: `#/leases/${r.renewed.id}` }, icon('check', 14), 'Renewal lease'));
@@ -117,7 +117,7 @@ function renewalCard(r, status, today) {
 
 function menuItems(l, status, r) {
   return [
-    status !== 'declined' ? { label: status === 'offered' ? 'Edit offer' : 'Send offer', icon: 'send', run: () => offerDialog(l) } : null,
+    status !== 'declined' ? { label: status === 'offered' ? 'Edit offer' : 'Record offer', icon: 'send', run: () => offerDialog(l) } : null,
     ['not-started', 'offered'].includes(status) ? { label: 'Mark accepted', icon: 'check', run: () => accept(l) } : null,
     status !== 'declined' && !r.renewed ? { label: 'Mark moving out', icon: 'log-out', run: () => declineDialog(l) } : null,
     status === 'declined' && l.moveOut?.date ? { label: 'Cancel move-out', icon: 'undo', run: () => cancelMoveOut(l) } : null,

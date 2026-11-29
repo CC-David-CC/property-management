@@ -44,7 +44,13 @@ const int = (v) => Math.round(Number(v) || 0);
 const sum = (arr, f = (x) => x) => arr.reduce((s, x) => s + f(x), 0);
 
 export function isBalanced(tx) {
-  return Array.isArray(tx?.lines) && tx.lines.length > 0 && sum(tx.lines, (l) => int(l.amount)) === 0 && tx.lines.every((l) => l.accountId);
+  if (!Array.isArray(tx?.lines) || tx.lines.length < 2) return false;
+  let total = 0n;
+  for (const line of tx.lines) {
+    if (typeof line?.accountId !== 'string' || !line.accountId.trim() || !Number.isSafeInteger(line.amount)) return false;
+    total += BigInt(line.amount);
+  }
+  return total === 0n;
 }
 
 export function txTotal(tx) {

@@ -27,7 +27,8 @@ window.mountJsonProject({app:'property-management',version:1,async prepare(doc,i
   let seed={},blobs=new Map();
   if(doc){
     const result=validateBackup(doc);
-    if(!result.ok || Object.values(doc.collections).some(rows=>!Array.isArray(rows)) ||
+    if(!result.ok) throw Error(result.error);
+    if(Object.values(doc.collections).some(rows=>!Array.isArray(rows)) ||
        result.count!==Object.values(doc.collections).reduce((n,rows)=>n+rows.length,0)) throw Error('Invalid Property Management backup.');
     const collections=result.byCollection;
     for(const rows of Object.values(collections)) if(new Set(rows.map(r=>r.id)).size!==rows.length)throw Error('Invalid duplicate record.');

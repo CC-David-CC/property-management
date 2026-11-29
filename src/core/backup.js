@@ -5,11 +5,17 @@
  * monthly 'tx.YYYY-MM' collections), which keeps a backup a faithful copy
  * of what is stored. Restoring accepts physical or logical names.
  */
-import { COLLECTIONS, logicalName } from './store.js';
+import { isBalanced } from './ledger.js';
+import { COLLECTIONS, logicalName, physicalName } from './store.js';
 
 // Record ids the store and the team server accept, and a real calendar date.
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 const DATE = /^[1-9]\d{3}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
+
+function isCalendarDate(date) {
+  return typeof date === 'string' && DATE.test(date) &&
+    new Date(date + 'T00:00:00.000Z').toISOString().slice(0, 10) === date;
+}
 
 export const BACKUP_FORMAT = 'property-management-backup';
 export const BACKUP_VERSION = 1;
@@ -43,8 +49,13 @@ export function validateBackup(data) {
     // or the team server would refuse must not stop a restore halfway.
     const badId = good.find((r) => !ID.test(r.id));
     if (badId) return { ok: false, error: `The backup has a record this app cannot store (id "${badId.id.slice(0, 40)}").` };
-    if (coll === 'transactions' && good.some((t) => !Array.isArray(t.lines) || !DATE.test(String(t.date || '').slice(0, 10)))) {
-      return { ok: false, error: 'Some transactions in the backup are damaged.' };
+    if (coll === 'transactions') {
+      const damaged = good.find((t) => !isCalendarDate(t.date) || !isBalanced(t) ||
+        (t.dueDate != null && t.dueDate !== '' && !isCalendarDate(t.dueDate)) ||
+        (name !== coll && name !== physicalName(coll, t)));
+      if (damaged) {
+        return { ok: false, error: `Transaction "${damaged.id}" has an invalid date, month, or posting.` };
+      }
     }
     (byCollection[coll] ||= []).push(...good);
     count += good.length;

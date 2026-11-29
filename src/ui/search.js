@@ -9,7 +9,7 @@ import { navigate } from './router.js';
 import { createActionList } from '../views/create.js';
 import { ALL_NAV } from './shell.js';
 
-let index = null;
+const indexes = new WeakMap();
 
 // A function: shell.js imports this module, so ALL_NAV is read on use.
 const JUMPS = () => [
@@ -21,7 +21,9 @@ const JUMPS = () => [
 
 export function openSearch(initial = '') {
   if (document.querySelector('dialog.palette')) return;
-  index ??= createSearchIndex(app.store);
+  const store = app.store;
+  if (!indexes.has(store)) indexes.set(store, createSearchIndex(store));
+  const index = indexes.get(store);
   const listId = uniqueId('results');
   const input = h('input.input', {
     type: 'search',

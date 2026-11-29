@@ -263,7 +263,7 @@ export function buildShell({ onSignIn } = {}) {
       h('span.kbd', '/'),
     ),
     h('div.spacer'),
-    syncEl,
+    app.env === 'webos' ? null : syncEl,
     h('button.icon-btn.show-mobile', { type: 'button', 'aria-label': 'Create', onClick: (e) => openCreateMenu(e.currentTarget) }, icon('plus', 20)),
     h(
       'a.icon-btn.desktop-only',
@@ -278,7 +278,7 @@ export function buildShell({ onSignIn } = {}) {
     accountBtn,
   );
 
-  accountBtn.addEventListener('click', () => openAccountMenu(accountBtn, onSignIn));
+  accountBtn.addEventListener('click', () => app.env === 'webos' ? navigate('/settings/appearance') : openAccountMenu(accountBtn,onSignIn));
 
   // ---- Demo banner ----------------------------------------------------------
 
@@ -406,25 +406,26 @@ export function buildShell({ onSignIn } = {}) {
     accountBtn.replaceChildren(avatar(name, { color: '#4c5a63', img: app.avatarUrl }));
   }
 
-  onRoute(updateActive);
+  const unroute=onRoute(updateActive);
   updateActive(currentRoute());
   updateBrand();
   updateBadges();
   updateSync();
   updateAccount();
   const watched = new Set(['leases', 'transactions', 'applicants', 'workOrders', 'tasks', 'settings']);
-  store.subscribe((changed) => {
+  const unsubscribe=store.subscribe((changed) => {
     if (changed.has('settings')) updateBrand();
     if (changed.has('sync')) updateSync();
     if ([...changed].some((c) => watched.has(c))) updateBadges();
     if (changed.size && !changed.has('sync')) updateSync();
   });
   // Re-derive date-based badges when the day rolls over.
-  setInterval(updateBadges, 5 * 60 * 1000);
+  const interval=setInterval(updateBadges, 5 * 60 * 1000);
 
-  installShortcuts({ toggleRail: () => setRail(railMode === 'expanded' ? 'collapsed' : 'expanded'), createBtn });
+  const controller=new AbortController();
+  installShortcuts({signal:controller.signal,toggleRail: () => setRail(railMode === 'expanded' ? 'collapsed' : 'expanded'), createBtn });
 
-  return { root, main, updateAccount };
+  return {root,main,updateAccount,dispose(){controller.abort();unroute();unsubscribe();clearInterval(interval);}};
 }
 
 // ---- Menus ----------------------------------------------------------------
@@ -616,7 +617,7 @@ export function showShortcuts() {
   });
 }
 
-function installShortcuts({ toggleRail, createBtn }) {
+function installShortcuts({toggleRail,createBtn,signal}) {
   let gPending = false;
   let gTimer;
   document.addEventListener('keydown', (e) => {
@@ -658,7 +659,7 @@ function installShortcuts({ toggleRail, createBtn }) {
       gPending = true;
       gTimer = setTimeout(() => (gPending = false), 1200);
     }
-  });
+  },{signal});
 }
 
 export { openPopover };

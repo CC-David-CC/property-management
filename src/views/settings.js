@@ -32,7 +32,8 @@ export const SECTIONS = [
 ];
 
 export function render(ctx) {
-  const section = SECTIONS.some((s) => s.id === ctx.params.section) ? ctx.params.section : 'company';
+  const sections=app.env==='webos'?SECTIONS.filter(s=>!['access','data'].includes(s.id)):SECTIONS;
+  const section = sections.some((s) => s.id === ctx.params.section) ? ctx.params.section : 'company';
   const meta = SECTIONS.find((s) => s.id === section);
   // Forms are not live: a sync must never wipe what someone is typing.
   const WATCH = { team: ['team'], data: ['properties', 'units', 'leases', 'tenants', 'owners', 'vendors', 'transactions', 'accounts', 'settings'], lists: [] };
@@ -40,7 +41,7 @@ export function render(ctx) {
   const nav = h(
     'nav.settings-nav',
     { 'aria-label': 'Settings sections' },
-    SECTIONS.map((s) => h('a', { href: `#/settings/${s.id}`, 'aria-current': s.id === section ? 'page' : null }, icon(s.icon, 17), s.label)),
+    sections.map((s) => h('a', { href: `#/settings/${s.id}`, 'aria-current': s.id === section ? 'page' : null }, icon(s.icon, 17), s.label)),
   );
   requestAnimationFrame(() => nav.querySelector('[aria-current]')?.scrollIntoView?.({ inline: 'center', block: 'nearest' }));
   return {
@@ -288,8 +289,8 @@ const RENDER = {
   'late-fees': lateFeesSection,
   lists: listsSection,
   team: teamSection,
-  access: accessSection,
+  ...(import.meta.env.PROD ? {} : {access:accessSection,data:dataSection}),
   appearance: appearanceSection,
-  data: dataSection,
+
   about: aboutSection,
 };

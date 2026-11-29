@@ -1,0 +1,8 @@
+{
+  "id": "property-management",
+  "name": "Property Management",
+  "entry": "index.mjs",
+  "extension": ".propertymgmt",
+  "schema": "property-management/1",
+  "scopedStorage": true
+}

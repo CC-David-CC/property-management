@@ -25,6 +25,7 @@ export const SEND_TIMEOUT_MS = 120_000;
 const puterOf = () => (typeof puter !== 'undefined' ? puter : null);
 
 export function mailerAvailable(getPuter = puterOf) {
+  if (typeof document!=='undefined' && document.documentElement.dataset.editor==='property-management') return false;
   const p = getPuter();
   return Boolean(p && p.workers && typeof p.workers.exec === 'function');
 }

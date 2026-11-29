@@ -65,7 +65,7 @@ export async function saveFile(file, folder = 'files') {
   const id = newId();
   const name = safeName(file.name);
   const path = `${folder}/${id}-${name}`;
-  if (app.demo || typeof puter === 'undefined') {
+  if (app.env === 'webos' || app.demo || typeof puter === 'undefined') {
     memory.set(path, blob);
   } else if (app.team?.url) {
     // Team businesses keep files in the owner's drive, through the worker.
@@ -87,7 +87,7 @@ export async function fileUrl(att) {
   }
   let blob = memory.get(att.path);
   if (!blob) {
-    if (app.demo || typeof puter === 'undefined') throw new Error('File not available');
+    if (app.env === 'webos' || app.demo || typeof puter === 'undefined') throw new Error('File not available');
     if (app.team?.url) {
       const out = await call(app.team.url, 'fileRead', { path: att.path }, { timeoutMs: 120000 });
       blob = new Blob([fromBase64(out.data)], { type: att.type || out.type || '' });
@@ -118,6 +118,7 @@ export async function deleteFile(att) {
   if (url) URL.revokeObjectURL(url);
   urlCache.delete(att.path);
   urlSizes.delete(att.path);
+  if (app.env === 'webos') return;
   if (!app.demo && app.team?.url) {
     await call(app.team.url, 'fileDelete', { path: att.path });
   } else if (!app.demo && typeof puter !== 'undefined') {
@@ -150,3 +151,10 @@ function fromBase64(b64) {
   for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
   return out;
 }
+
+export function replaceProjectFiles(files) {
+  for(const url of urlCache.values()) URL.revokeObjectURL(url);
+  urlCache.clear();urlSizes.clear();memory.clear();
+  for(const [path,blob] of files) memory.set(path,blob);
+}
+export function projectFile(path){return memory.get(path);}

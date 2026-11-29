@@ -304,7 +304,7 @@ export function composeEmail({ to = [], subject = '', body = '', related = {}, t
             result = logMessage({ ...base, id: msgId, status: 'failed', error: err.message });
           }
         });
-        return [copyBtn, logBtn, h('div.spacer'), h('button.btn.ghost.hide-mobile', { type: 'button', onClick: () => close() }, 'Cancel'), mailtoBtn, sendBtn];
+        return [copyBtn, logBtn, h('div.spacer'), h('button.btn.ghost.hide-mobile', { type: 'button', onClick: () => close() }, 'Cancel'), ...(app.env==='webos' ? [] : [mailtoBtn,sendBtn])];
       },
       initialFocus: recipients.length ? (subject ? 'textarea' : 'input[name="subject"]') : '.combo input',
     });

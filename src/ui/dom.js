@@ -19,6 +19,9 @@ export function h(tag, props, ...children) {
       else id = part.slice(1);
     }
   }
+  if(document.documentElement.dataset.editor==='property-management' && name==='a' && /^(https?:|mailto:|tel:|sms:)/i.test(props?.href||'')) {
+    const {href,target,...rest}=props;props=rest;name='span';
+  }
   const node = name === 'svg' || name === 'path' ? document.createElementNS('http://www.w3.org/2000/svg', name) : document.createElement(name || 'div');
   if (classes) node.className = classes;
   if (id) node.id = id;

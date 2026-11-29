@@ -263,7 +263,7 @@ function keptBy(old) {
 export function receivePaymentDialog({ leaseId = null, txId = null } = {}) {
   const old = txId ? store().get('transactions', txId) : null;
   let lease = lookup.lease(old?.leaseId || leaseId);
-  const today = app.today();
+  const today = app.today(lease?.propertyId);
   const amount = moneyInput({ cents: 0, required: true, 'aria-label': 'Amount' });
   const when = dateInput(old?.date || today, { required: true });
   const method = methodSelect(old?.method || 'check');
@@ -357,7 +357,7 @@ export function chargeDialog({ leaseId = null, txId = null, items = [] } = {}) {
   const old = txId ? store().get('transactions', txId) : null;
   let lease = lookup.lease(old?.leaseId || leaseId);
   const accounts = chargeableAccounts(store().all('accounts'));
-  const when = dateInput(old?.date, { required: true });
+  const when = dateInput(old?.date || app.today(lease?.propertyId), { required: true });
   const due = dateInput(old?.dueDate || old?.date);
   const ref = textInput({ value: old?.ref || '' });
   const memo = textInput({ value: old?.memo || '', placeholder: 'e.g. Utility reimbursement for September' });
@@ -392,7 +392,7 @@ export function creditDialog({ leaseId = null, txId = null } = {}) {
   const old = txId ? store().get('transactions', txId) : null;
   let lease = lookup.lease(old?.leaseId || leaseId);
   const accounts = chargeableAccounts(store().all('accounts')).filter((a) => a.type === 'income');
-  const when = dateInput(old?.date, { required: true });
+  const when = dateInput(old?.date || app.today(lease?.propertyId), { required: true });
   const memo = textInput({ value: old?.memo || '', placeholder: 'Reason, e.g. Rent concession for repairs', required: true });
   let rows;
   const rowsWrap = h('div');
@@ -428,7 +428,7 @@ export function refundDialog({ leaseId = null, txId = null } = {}) {
   const oldFrom = old?.lines?.find((l) => l.amount > 0)?.accountId || null;
   let from = oldFrom || ACC.prepaid;
   const amount = moneyInput({ cents: 0, required: true, 'aria-label': 'Amount' });
-  const when = dateInput(old?.date, { required: true });
+  const when = dateInput(old?.date || app.today(lease?.propertyId), { required: true });
   const method = methodSelect(old?.method || 'check');
   const ref = textInput({ value: old?.ref || '', placeholder: 'Check number' });
   const payee = textInput({ value: old?.payee || '' });
@@ -500,7 +500,7 @@ export function refundDialog({ leaseId = null, txId = null } = {}) {
 export function applyDepositDialog({ leaseId = null, txId = null } = {}) {
   const old = txId ? store().get('transactions', txId) : null;
   let lease = lookup.lease(old?.leaseId || leaseId);
-  const when = dateInput(old?.date, { required: true });
+  const when = dateInput(old?.date || app.today(lease?.propertyId), { required: true });
   const memo = textInput({ value: old?.memo || 'Security deposit applied' });
   const tableWrap = h('div');
   const summary = h('p.subtle', { 'aria-live': 'polite' });

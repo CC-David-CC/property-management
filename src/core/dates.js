@@ -20,6 +20,48 @@ export function today(now = new Date()) {
   return toISODate(now);
 }
 
+const zoneFormats = new Map();
+
+function zoneFormat(zone) {
+  if (!zoneFormats.has(zone)) {
+    zoneFormats.set(zone, new Intl.DateTimeFormat('en-CA', {
+      timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit',
+    }));
+  }
+  return zoneFormats.get(zone);
+}
+
+export function isPropertyTimeZone(zone) {
+  if (typeof zone !== 'string' || (zone !== 'UTC' && !zone.includes('/'))) return false;
+  try {
+    zoneFormat(zone);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Calendar for a single instant across the portfolio. Unset zones use the device calendar. */
+export function propertyCalendar(properties, fallback, now = new Date()) {
+  const daysByZone = new Map();
+  const days = new Map();
+  for (const property of properties) {
+    const zone = property.timeZone;
+    if (!zone) continue;
+    if (!daysByZone.has(zone)) {
+      if (!isPropertyTimeZone(zone)) continue;
+      const entries = zoneFormat(zone).formatToParts(now).map(({ type, value }) => [type, value]);
+      const { year, month, day } = Object.fromEntries(entries);
+      daysByZone.set(zone, `${year}-${month}-${day}`);
+    }
+    days.set(property.id, daysByZone.get(zone));
+  }
+  return {
+    forProperty: id => days.get(id) ?? fallback,
+    key: JSON.stringify([fallback, ...days]),
+  };
+}
+
 export function addDays(iso, n) {
   const d = parseISODate(iso);
   d.setDate(d.getDate() + n);

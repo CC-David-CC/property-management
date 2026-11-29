@@ -6,6 +6,7 @@ import { pageHeader, field, textInput, textarea, select, moneyInput, emptyState 
 import { navigate } from '../../ui/router.js';
 import { toast } from '../../ui/toast.js';
 import { PROPERTY_TYPES } from '../../core/settings.js';
+import { isPropertyTimeZone } from '../../core/dates.js';
 import { displayName } from '../../core/format.js';
 import { newId } from '../../core/ids.js';
 import { addressFields, bankSelect, memberSelect } from '../common.js';
@@ -46,6 +47,16 @@ export function render(ctx) {
   const year = textInput({ name: 'yearBuilt', type: 'number', min: 1700, max: 2100, value: draft.yearBuilt ?? '' });
   const description = textarea({ name: 'description', rows: 3, value: draft.description || '', placeholder: 'A short description for listings and your team' });
   const addr = addressFields(draft.address || {}, { required: true });
+  const country = textInput({ name: 'country', value: draft.address?.country, autocomplete: 'country-name' });
+  const zones = new Set(['UTC', ...Intl.supportedValuesOf('timeZone')]);
+  if (draft.timeZone) zones.add(draft.timeZone);
+  const zone = select({
+    name: 'timeZone', value: draft.timeZone || '',
+    options: [
+      { value: '', label: 'Use this browser’s time zone' },
+      ...Array.from(zones, value => ({ value, label: value.replaceAll('_', ' ') })),
+    ],
+  });
   const amenities = chipsEditor(draft.amenities, { label: 'Add amenity', placeholder: 'e.g. Laundry room, then Enter' });
   const nameError = h('span.error-text', { role: 'alert', hidden: true }, 'Enter a property name.');
 
@@ -57,6 +68,9 @@ export function render(ctx) {
       h('div.form-grid', field('Property name', name, { span2: true, required: true }), field('Type', type), field('Year built', year)),
       nameError,
       h('div.form-grid', ...addr.node),
+      h('div.form-grid', field('Country', country), field('Property time zone', zone, {
+        hint: 'Used for the property’s lease dates and automatic posting.',
+      })),
       field('Description', description),
       field('Amenities', amenities, { hint: 'Shown on listings' }),
     ),
@@ -258,6 +272,11 @@ export function render(ctx) {
       toast('Enter the street address.', { type: 'error' });
       return;
     }
+    if (zone.value && !isPropertyTimeZone(zone.value)) {
+      toast('Choose a valid time zone.', { type: 'error' });
+      zone.focus();
+      return;
+    }
     const owners = draft.owners.filter((o) => o.ownerId);
     if (owners.length && totalPct() !== 100) {
       toast('Ownership must add up to 100%.', { type: 'error' });
@@ -280,7 +299,8 @@ export function render(ctx) {
       type: type.value,
       yearBuilt: year.value ? Number(year.value) : null,
       description: description.value.trim(),
-      address,
+      address: { ...address, country: country.value.trim() },
+      timeZone: zone.value || null,
       owners: owners.map((o) => ({ ownerId: o.ownerId, pct: Number(o.pct) || 0 })),
       managerId: manager.value || null,
       bankAccountId: bank.value || null,

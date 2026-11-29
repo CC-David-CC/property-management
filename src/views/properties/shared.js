@@ -45,7 +45,7 @@ export function listWords(words) {
 }
 
 export function propertyFigures(propertyId) {
-  const today = app.today();
+  const today = app.today(propertyId);
   const units = lookup.unitsOf(propertyId);
   const occ = occupancyMap();
   const ledger = app.ledger();

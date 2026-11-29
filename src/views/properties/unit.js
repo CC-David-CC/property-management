@@ -29,7 +29,7 @@ export function render(ctx) {
       return emptyState({ icon: 'door', title: 'Unit not found', text: 'It may have been deleted.', headingLevel: 1, actions: [h('a.btn.primary', { href: '#/properties' }, 'Back to properties')] });
     }
     title = lookup.unitLabel(u.id);
-    const today = app.today();
+    const today = app.today(u.propertyId);
     const current = occupancyMap().get(u.id) || null;
     const status = unitStatus(u);
     const header = pageHeader({
@@ -87,7 +87,7 @@ export function render(ctx) {
         h(
           'div.rn-lease-summary',
           h('div', h('div.section-title', 'Tenants'), h('div.rn-people', lease.tenantIds.length ? lease.tenantIds.map((t) => h('a', { href: `#/tenants/${t}` }, lookup.tenantNames({ tenantIds: [t] }))) : h('span.subtle', 'None'))),
-          h('div', h('div.section-title', 'Rent'), h('div.num.rn-big', money(monthlyRent(lease, app.today()))), h('div.subtle', typeLabel(lease.type))),
+          h('div', h('div.section-title', 'Rent'), h('div.num.rn-big', money(monthlyRent(lease, app.today(u.propertyId)))), h('div.subtle', typeLabel(lease.type))),
           h('div', h('div.section-title', 'Balance'), h('div.rn-big', balanceCell(info.balance)), info.lastPayment ? h('div.subtle', `Last paid ${date(info.lastPayment.date)}`) : h('div.subtle', 'No payments yet')),
           h('div', h('div.section-title', 'Ends'), h('div.rn-big', end ? date(end) : 'Month-to-month'), lease.moveOut?.date ? h('div.subtle', 'Moving out') : null),
         ),
@@ -116,7 +116,7 @@ export function render(ctx) {
                 h(
                   'a.list-item',
                   { href: `#/leases/${l.id}` },
-                  h('div.grow', h('div.title', lookup.tenantNames(l) || 'No tenants'), h('div.meta', `${date(l.start)}${l.end && l.type !== 'at-will' ? ` to ${date(effectiveEnd(l) || l.end)}` : effectiveEnd(l) ? ` to ${date(effectiveEnd(l))}` : ', month-to-month'} · ${money(monthlyRent(l, app.today()))}/mo`)),
+                  h('div.grow', h('div.title', lookup.tenantNames(l) || 'No tenants'), h('div.meta', `${date(l.start)}${l.end && l.type !== 'at-will' ? ` to ${date(effectiveEnd(l) || l.end)}` : effectiveEnd(l) ? ` to ${date(effectiveEnd(l))}` : ', month-to-month'} · ${money(monthlyRent(l, app.today(u.propertyId)))}/mo`)),
                   ledger.lease(l.id).balance ? balanceCell(ledger.lease(l.id).balance) : null,
                   statusPill(leaseStatus(l, today)),
                 ),

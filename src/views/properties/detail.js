@@ -109,7 +109,7 @@ export function render(ctx) {
   // ---- Summary -----------------------------------------------------------------------
 
   function summaryTab(p, units) {
-    const today = app.today();
+    const today = app.today(p.id);
     const f = propertyFigures(p.id);
     const leases = store.all('leases').filter((l) => l.propertyId === p.id);
     const ends = upcomingEnds(leases, 90);
@@ -210,7 +210,7 @@ export function render(ctx) {
   }
 
   function bankingCard(p) {
-    const today = app.today();
+    const today = app.today(p.id);
     const cash = propertyCash(p.id, today);
     let deposits = 0;
     for (const t of store.all('transactions')) {
@@ -247,7 +247,7 @@ export function render(ctx) {
   // ---- Units ---------------------------------------------------------------------------
 
   function unitsTab(p, units) {
-    const today = app.today();
+    const today = app.today(p.id);
     const occ = occupancyMap();
     const ledger = app.ledger();
     const sorted = [...units].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
@@ -317,7 +317,7 @@ export function render(ctx) {
   // ---- Financials ----------------------------------------------------------------------
 
   function financialsTab(p) {
-    const today = app.today();
+    const today = app.today(p.id);
     const [from, to] = periodRange(period, today);
     const is = incomeByAccount([p.id], from, to);
     const recent = store
@@ -398,7 +398,7 @@ export function render(ctx) {
   // ---- Leases --------------------------------------------------------------------------
 
   function leasesTab(p) {
-    const today = app.today();
+    const today = app.today(p.id);
     const ledger = app.ledger();
     const order = { active: 0, future: 1, draft: 2, past: 3 };
     const leases = store
@@ -416,7 +416,7 @@ export function render(ctx) {
           { id: 'unit', label: 'Lease', render: (l) => h('div', h('div.primary-cell', lookup.unit(l.unitId)?.name || 'Unit'), h('div.sub', lookup.tenantNames(l) || 'No tenants')) },
           { id: 'status', label: 'Status', render: (l) => h('span.row', statusPill(leaseStatus(l, today)), l.evictionPending ? statusPill('eviction') : null) },
           { id: 'term', label: 'Term', render: (l) => `${date(l.start)}${l.end && l.type !== 'at-will' ? ` to ${date(l.end)}` : ', month-to-month'}` },
-          { id: 'rent', label: 'Rent', align: 'r', render: (l) => h('span.num', money(monthlyRent(l, app.today()))) },
+          { id: 'rent', label: 'Rent', align: 'r', render: (l) => h('span.num', money(monthlyRent(l, today))) },
           { id: 'balance', label: 'Balance', align: 'r', render: (l) => balanceCell(ledger.lease(l.id).balance) },
         ],
         mobile: (l) =>
@@ -434,7 +434,7 @@ export function render(ctx) {
   // ---- Maintenance -------------------------------------------------------------------
 
   function maintenanceTab(p) {
-    const today = app.today();
+    const today = app.today(p.id);
     const wos = store
       .all('workOrders')
       .filter((w) => w.propertyId === p.id)

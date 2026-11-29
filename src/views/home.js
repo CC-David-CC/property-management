@@ -135,7 +135,7 @@ function kpis() {
       owing++;
     }
   }
-  const occ = occupancyStats(store, today);
+  const occ = occupancyStats(store, today, app.calendar().forProperty);
   const wos = store.all('workOrders').filter((w) => OPEN_WORK_ORDER.has(w.status));
   const urgent = wos.filter((w) => w.priority === 'urgent').length;
   const pct = charged ? Math.min(100, Math.round((collected / charged) * 100)) : 0;

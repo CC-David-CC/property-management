@@ -133,9 +133,9 @@ export function currentLease(store, unitId, today) {
 }
 
 /** Occupancy index: unitId -> active lease. One pass over leases. */
-export function occupancy(leases, today) {
+export function occupancy(leases, today, todayForLease = () => today) {
   const m = new Map();
-  for (const l of leases) if (leaseStatus(l, today) === 'active' && !m.has(l.unitId)) m.set(l.unitId, l);
+  for (const l of leases) if (leaseStatus(l, todayForLease(l)) === 'active' && !m.has(l.unitId)) m.set(l.unitId, l);
   return m;
 }
 
@@ -181,14 +181,15 @@ export function nextDueDate(item, date) {
  *   { transactions: [...], leasePatches: Map(leaseId -> changes) }
  * index is a ledgerIndex (for prepaid credit and late fee checks).
  */
-export function computePostings({ leases, index, settings, today, accountsById = new Map(), exists = () => false }) {
+export function computePostings({ leases, index, settings, today: defaultDay, todayForLease = () => defaultDay, accountsById = new Map(), exists = () => false }) {
   const txs = [];
   const patches = new Map();
   const ahead = Math.max(0, Number(settings.accounting?.postDaysAhead) || 0);
-  const horizon = addDays(today, ahead);
 
   for (const lease of leases) {
     if (lease.draft) continue;
+    const today = todayForLease(lease);
+    const horizon = addDays(today, ahead);
     const status = leaseStatus(lease, today);
     if (status === 'past') {
       const end = effectiveEnd(lease) || '';
@@ -308,10 +309,10 @@ function monthName(ym) {
 }
 
 /** Apply computePostings to a store. Returns the number of charges posted. */
-export function postDue(store, { index, settings, today }) {
+export function postDue(store, { index, settings, today, todayForLease }) {
   const accountsById = new Map(store.all('accounts').map((a) => [a.id, a]));
   const exists = (id) => !!store.get('transactions', id);
-  const { transactions, leasePatches } = computePostings({ leases: store.all('leases'), index, settings, today, accountsById, exists });
+  const { transactions, leasePatches } = computePostings({ leases: store.all('leases'), index, settings, today, todayForLease, accountsById, exists });
   // Skip anything that already exists (posted by another device).
   // Charges on sample leases are sample records too, so removing the sample
   // portfolio takes them along.

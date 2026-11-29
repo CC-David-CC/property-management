@@ -6,6 +6,7 @@
  * of what is stored. Restoring accepts physical or logical names.
  */
 import { isBalanced } from './ledger.js';
+import { isPropertyTimeZone } from './dates.js';
 import { COLLECTIONS, logicalName, physicalName } from './store.js';
 
 // Record ids the store and the team server accept, and a real calendar date.
@@ -49,6 +50,10 @@ export function validateBackup(data) {
     // or the team server would refuse must not stop a restore halfway.
     const badId = good.find((r) => !ID.test(r.id));
     if (badId) return { ok: false, error: `The backup has a record this app cannot store (id "${badId.id.slice(0, 40)}").` };
+    if (coll === 'properties') {
+      const invalidZone = good.find(p => p.timeZone != null && !isPropertyTimeZone(p.timeZone));
+      if (invalidZone) return { ok: false, error: `Property "${invalidZone.id}" has an invalid time zone.` };
+    }
     if (coll === 'transactions') {
       const damaged = good.find((t) => !isCalendarDate(t.date) || !isBalanced(t) ||
         (t.dueDate != null && t.dueDate !== '' && !isCalendarDate(t.dueDate)) ||

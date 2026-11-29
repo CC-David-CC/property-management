@@ -2,7 +2,7 @@
  * Shared runtime context: the store, the signed-in user, and helpers views
  * use often. Set once at boot.
  */
-import { today as todayISO } from './core/dates.js';
+import { propertyCalendar, today as todayISO } from './core/dates.js';
 import { ledgerIndex } from './core/ledger.js';
 import { occupancy, tenantName, unitLabel } from './core/leases.js';
 
@@ -14,7 +14,13 @@ export const app = {
   avatarUrl: null,
   team: null, // { url, role, business } when working in a team business
   workspaces: null,
-  today: () => todayISO(),
+  today(propertyId) {
+    const now = new Date();
+    const day = todayISO(now);
+    const property = propertyId && app.store?.get('properties', propertyId);
+    return property?.timeZone ? propertyCalendar([property], day, now).forProperty(propertyId) : day;
+  },
+  calendar: () => propertyCalendar(app.store.all('properties'), app.today()),
   settings: () => app.store.state.settings,
   /** Every balance in the app comes from here (memoized on the ledger). */
   ledger: () => ledgerIndex(app.store),
@@ -53,7 +59,8 @@ const derivedCache = new Map();
  * them change (or when the day changes, for date-based values).
  */
 export function derived(key, colls, compute, { daily = false } = {}) {
-  const sig = colls.map((c) => app.store.revision(c)).join('.') + (daily ? `|${app.today()}` : '');
+  const day = typeof daily === 'function' ? daily() : daily ? app.today() : '';
+  const sig = colls.map((c) => app.store.revision(c)).join('.') + `|${day}`;
   const hit = derivedCache.get(key);
   if (hit && hit.sig === sig && hit.store === app.store) return hit.value;
   const value = compute();
@@ -63,5 +70,7 @@ export function derived(key, colls, compute, { daily = false } = {}) {
 
 /** unitId -> active lease, for today. */
 export function occupancyMap() {
-  return derived('occupancy', ['leases'], () => occupancy(app.store.all('leases'), app.today()), { daily: true });
+  const calendar = app.calendar();
+  return derived('occupancy', ['leases'], () => occupancy(app.store.all('leases'), app.today(),
+    lease => calendar.forProperty(lease.propertyId)), { daily: () => calendar.key });
 }

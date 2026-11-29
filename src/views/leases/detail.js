@@ -38,7 +38,7 @@ export function render(ctx) {
     if (!lease) {
       return h('div.page', emptyState({ icon: 'file-signature', title: 'Lease not found', headingLevel: 1, text: 'It may have been deleted.', actions: [h('a.btn.primary', { href: '#/leases' }, 'Back to rent roll')] }));
     }
-    const today = app.today();
+    const today = app.today(lease.propertyId);
     const status = leaseStatus(lease, today);
     const info = app.ledger().lease(lease.id);
     const label = lookup.leaseLabel(lease);
@@ -121,7 +121,7 @@ export function render(ctx) {
         ? h(
             'ul.ls-recurring',
             recurring.map((r) => {
-              const ended = r.end && r.end < app.today();
+              const ended = r.end && r.end < app.today(lease.propertyId);
               return h(
                 'li',
                 h(
@@ -207,7 +207,7 @@ export function render(ctx) {
     const renewal = lease.renewal || {};
     const st = renewalStatus(lease);
     const renewedBy = store.all('leases').find((l) => l.renewsLeaseId === lease.id);
-    const left = daysLeft(lease, app.today());
+    const left = daysLeft(lease, app.today(lease.propertyId));
     let content;
     if (renewedBy) {
       content = h('div.stack', h('p', 'This lease has been renewed.'), h('a.btn.sm', { href: `#/leases/${renewedBy.id}` }, 'Open the renewal lease'));
@@ -367,7 +367,7 @@ export function render(ctx) {
     m.printNode(
       h(
         'article.receipt.ls-statement',
-        h('header.receipt-head', h('div', h('div.receipt-company', s.company?.name || 'Property Management'), s.company?.address ? h('div.receipt-small', { style: { whiteSpace: 'pre-line' } }, s.company.address) : null), h('div.receipt-title', h('div', 'Tenant statement'), h('div.receipt-small', `As of ${date(app.today(), { month: 'long', day: 'numeric', year: 'numeric' })}`))),
+        h('header.receipt-head', h('div', h('div.receipt-company', s.company?.name || 'Property Management'), s.company?.address ? h('div.receipt-small', { style: { whiteSpace: 'pre-line' } }, s.company.address) : null), h('div.receipt-title', h('div', 'Tenant statement'), h('div.receipt-small', `As of ${date(app.today(lease.propertyId), { month: 'long', day: 'numeric', year: 'numeric' })}`))),
         h('dl.receipt-meta', h('dt', 'Tenants'), h('dd', lookup.tenantNames(lease) || ''), h('dt', 'Property'), h('dd', lookup.leaseLabel(lease)), property?.address ? [h('dt', 'Address'), h('dd', formatAddress(property.address))] : null),
         h(
           'table.receipt-lines',
@@ -522,8 +522,8 @@ export function render(ctx) {
 
   function moveOutDialog(lease) {
     const mo = lease.moveOut || {};
-    const notice = textInput({ type: 'date', value: mo.noticeDate || app.today() });
-    const moveDate = textInput({ type: 'date', value: mo.date || (lease.end && lease.end >= app.today() ? lease.end : addDays(app.today(), 30)), required: true });
+    const notice = textInput({ type: 'date', value: mo.noticeDate || app.today(lease.propertyId) });
+    const moveDate = textInput({ type: 'date', value: mo.date || (lease.end && lease.end >= app.today(lease.propertyId) ? lease.end : addDays(app.today(lease.propertyId), 30)), required: true });
     const reason = textInput({ value: mo.reason || '', placeholder: 'Optional' });
     const forwarding = textarea({ value: mo.forwardingAddress || '', rows: 2, placeholder: 'Where to send the deposit refund and final statement' });
     const error = h('p.form-error', { role: 'alert' });
@@ -573,9 +573,9 @@ export function render(ctx) {
 
   function offerDialog(lease) {
     const r = lease.renewal || {};
-    const current = monthlyRent(lease, app.today());
+    const current = monthlyRent(lease, app.today(lease.propertyId));
     const rent = moneyInput({ cents: r.offerRent || Math.round((current * 1.03) / 100) * 100 });
-    const end = textInput({ type: 'date', value: r.offerEnd || addMonths(lease.end || app.today(), app.settings().leases?.termMonths || 12) });
+    const end = textInput({ type: 'date', value: r.offerEnd || addMonths(lease.end || app.today(lease.propertyId), app.settings().leases?.termMonths || 12) });
     const notes = textarea({ value: r.notes || '', rows: 2 });
     const email = h('input', { type: 'checkbox', checked: true });
     const tenantsWithEmail = lookup.tenants(lease.tenantIds).filter((t) => primaryEmail(t));
@@ -590,7 +590,7 @@ export function render(ctx) {
         tenantsWithEmail.length ? h('label.check', email, 'Email the offer to the tenants') : null,
       ),
       onSubmit: async () => {
-        store.patch('leases', lease.id, { renewal: { status: 'offered', offerRent: rent.cents, offerEnd: end.value, offeredOn: app.today(), notes: notes.value.trim() } });
+        store.patch('leases', lease.id, { renewal: { status: 'offered', offerRent: rent.cents, offerEnd: end.value, offeredOn: app.today(lease.propertyId), notes: notes.value.trim() } });
         toast('Renewal offer saved');
         if (tenantsWithEmail.length && email.checked) {
           const first = tenantsWithEmail.map((t) => t.firstName).filter(Boolean).join(' and ');
@@ -671,7 +671,7 @@ export function render(ctx) {
     const acc = accountSelect({ value: item?.accountId || accounts[0]?.id, filter: (a) => accounts.some((x) => x.id === a.id) });
     const amount = moneyInput({ cents: item?.amount || 0, required: true });
     const day = textInput({ type: 'number', min: 1, max: 31, value: item?.day || app.settings().leases?.rentDay || 1 });
-    const start = textInput({ type: 'date', value: item?.start || app.today() });
+    const start = textInput({ type: 'date', value: item?.start || app.today(lease.propertyId) });
     const end = textInput({ type: 'date', value: item?.end || '' });
     const memo = textInput({ value: item?.memo || '', placeholder: 'e.g. Parking space 12' });
     return formDialog({
@@ -694,7 +694,7 @@ export function render(ctx) {
         store.patch('leases', lease.id, (l) => {
           const list = l.recurring || [];
           if (item) l.recurring = list.map((r) => (r.id === item.id ? { ...r, accountId: acc.value, amount: amount.cents, day: d, start: start.value || r.start, end: end.value || null, memo: memo.value.trim() } : r));
-          else l.recurring = [...list, newRecurring({ accountId: acc.value, amount: amount.cents, day: d, start: start.value || app.today(), end: end.value || null, memo: memo.value.trim() })];
+          else l.recurring = [...list, newRecurring({ accountId: acc.value, amount: amount.cents, day: d, start: start.value || app.today(lease.propertyId), end: end.value || null, memo: memo.value.trim() })];
           return l;
         });
         toast(item ? 'Recurring charge updated' : 'Recurring charge added');
@@ -703,13 +703,13 @@ export function render(ctx) {
   }
 
   async function stopRecurring(lease, item) {
-    const end = textInput({ type: 'date', value: app.today() });
+    const end = textInput({ type: 'date', value: app.today(lease.propertyId) });
     return formDialog({
       title: 'Stop recurring charge',
       submitLabel: 'Stop charging',
       body: h('div.stack', h('p', `${item.memo || accName(item.accountId)}, ${money(item.amount)} a month.`), field('Last day to charge', end)),
       onSubmit: () => {
-        store.patch('leases', lease.id, (l) => ((l.recurring = l.recurring.map((r) => (r.id === item.id ? { ...r, end: end.value || app.today() } : r))), l));
+        store.patch('leases', lease.id, (l) => ((l.recurring = l.recurring.map((r) => (r.id === item.id ? { ...r, end: end.value || app.today(lease.propertyId) } : r))), l));
         toast('Recurring charge stopped');
       },
     });

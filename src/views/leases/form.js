@@ -24,7 +24,6 @@ import { proration, firstDueAfter } from '../transactions/logic.js';
 export function render(ctx) {
   const store = app.store;
   const settings = app.settings();
-  const today = app.today();
   const existing = ctx.params.id ? store.get('leases', ctx.params.id) : null;
   if (ctx.params.id && !existing) {
     return h('div.page', emptyState({ icon: 'file-signature', title: 'Lease not found', headingLevel: 1, text: 'It may have been deleted.', actions: [h('a.btn.primary', { href: '#/leases' }, 'Back to rent roll')] }));
@@ -34,6 +33,9 @@ export function render(ctx) {
   // when it is activated.
   const renewing = existing ? (activating && existing.renewsLeaseId ? store.get('leases', existing.renewsLeaseId) : null) : ctx.query.renews ? store.get('leases', ctx.query.renews) : null;
   const applicant = existing ? (activating ? store.all('applicants').find((a) => a.leaseId === existing.id) || null : null) : ctx.query.applicantId ? store.get('applicants', ctx.query.applicantId) : null;
+  const propertyId = existing?.propertyId || renewing?.propertyId || applicant?.propertyId ||
+    ctx.query.propertyId || lookup.unit(ctx.query.unitId)?.propertyId || '';
+  let today = app.today(propertyId);
   const live = existing && !existing.draft; // an existing active, future or past lease
   let dirty = false;
   const touch = () => (dirty = true);
@@ -42,7 +44,7 @@ export function render(ctx) {
   const termMonths = settings.leases?.termMonths || 12;
   const startDefault = renewing ? addDays(effectiveEnd(renewing) || renewing.end || today, 1) : today;
   const base = existing || {
-    propertyId: renewing?.propertyId || applicant?.propertyId || ctx.query.propertyId || lookup.unit(ctx.query.unitId)?.propertyId || '',
+    propertyId,
     unitId: renewing?.unitId || applicant?.unitId || ctx.query.unitId || '',
     type: renewing?.type === 'at-will' ? 'at-will' : renewing?.type || settings.leases?.type || 'fixed-rollover',
     start: renewing ? startDefault : applicant?.moveIn || today,
@@ -66,6 +68,13 @@ export function render(ctx) {
     refreshRent();
   };
   property.addEventListener('change', () => {
+    const previousDay = today;
+    today = app.today(property.value);
+    if (!existing && !renewing && !applicant?.moveIn && start.value === previousDay) {
+      start.value = today;
+      refreshTerm();
+      if (!chargeStartTouched) chargeStart.value = postingStartFor();
+    }
     const next = unitSelect({ propertyId: property.value, value: '', empty: 'Select a unit', required: true });
     next.id = unit.id;
     unit.replaceWith(next);
@@ -508,7 +517,9 @@ export function render(ctx) {
 
     if (!draft && app.settings().accounting?.autoPost !== false) {
       try {
-        postDue(store, { index: app.ledger(), settings: app.settings(), today: app.today() });
+        const calendar = app.calendar();
+        postDue(store, { index: app.ledger(), settings: app.settings(), today: app.today(),
+          todayForLease: lease => calendar.forProperty(lease.propertyId) });
       } catch (err) {
         console.error(err);
       }

@@ -36,7 +36,7 @@ export function setStatus(w, status) {
   if (w.status === status) return;
   const before = { status: w.status, completedOn: w.completedOn || null };
   const changes = { status };
-  if (status === 'completed' && !w.completedOn) changes.completedOn = app.today();
+  if (['completed', 'closed'].includes(status) && !w.completedOn) changes.completedOn = app.today();
   if (!['completed', 'closed'].includes(status)) changes.completedOn = null;
   if (status === 'assigned' && !w.vendorId && !w.assigneeId) toast('Tip: choose a vendor or team member for this work order.');
   app.store.patch('workOrders', w.id, changes);

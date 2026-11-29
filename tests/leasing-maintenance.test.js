@@ -350,4 +350,11 @@ describe('leasing and maintenance screens render on demo data', () => {
     setStatus(ctx.app.store.get('workOrders', w.id), 'completed');
     expect(ctx.app.store.get('workOrders', w.id).completedOn).toBe(today);
   });
+
+  it('records completion when a work order is closed directly', async () => {
+    const { setStatus } = await import('../src/views/maintenance/work-orders.js');
+    const w = ctx.app.store.put('workOrders', { number: 999, title: 'Close after repair', status: 'new' });
+    setStatus(w, 'closed');
+    expect(ctx.app.store.get('workOrders', w.id)).toMatchObject({ status: 'closed', completedOn: today });
+  });
 });

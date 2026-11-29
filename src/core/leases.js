@@ -33,6 +33,16 @@ export function effectiveEnd(lease) {
   return null;
 }
 
+export function overlappingLease(leases, target, predecessorId) {
+  if (!target.unitId || !target.start) return undefined;
+  const end = effectiveEnd(target);
+  return leases.find(lease => {
+    if (lease.unitId !== target.unitId || lease.id === target.id || lease.id === predecessorId || lease.draft) return false;
+    const last = effectiveEnd(lease);
+    return (!last || last >= target.start) && (!end || lease.start <= end);
+  });
+}
+
 export function leaseStatus(lease, today) {
   if (lease.draft) return 'draft';
   if (lease.start && lease.start > today) return 'future';

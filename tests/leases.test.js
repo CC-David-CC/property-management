@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { ACC } from '../src/core/accounts.js';
 import { defaultSettings } from '../src/core/settings.js';
 import { computeIndex, buildPayment, buildCharge } from '../src/core/ledger.js';
-import { leaseStatus, daysLeft, isExpiring, dueDates, computePostings, postDue, defaultPostingStart, occupancy, monthlyRent } from '../src/core/leases.js';
+import { leaseStatus, daysLeft, isExpiring, dueDates, computePostings, postDue, defaultPostingStart, occupancy, monthlyRent, overlappingLease } from '../src/core/leases.js';
 import { createStore } from '../src/core/store.js';
 import { createMemoryBackend } from '../src/core/backend.js';
 
@@ -30,6 +30,16 @@ describe('lease status', () => {
   it('builds an occupancy map of active leases', () => {
     const occ = occupancy([mkLease(), mkLease({ id: 'L2', unitId: 'U2', start: '2027-01-01' })], '2026-05-01');
     expect([...occ.keys()]).toEqual(['U1']);
+  });
+
+  it('uses inclusive move-out and fixed end dates when checking overlapping leases', () => {
+    const leaving = mkLease({ moveOut: { date: '2026-06-30' } });
+    const incoming = mkLease({ id: 'L2', start: '2026-07-01' });
+    expect(overlappingLease([leaving], incoming)).toBeUndefined();
+    expect(overlappingLease([leaving], { ...incoming, start: '2026-06-30' })).toBe(leaving);
+    expect(overlappingLease([mkLease()], incoming)).toBeDefined();
+    expect(overlappingLease([mkLease({ draft: true })], incoming)).toBeUndefined();
+    expect(overlappingLease([mkLease()], incoming, 'L1')).toBeUndefined();
   });
 });
 

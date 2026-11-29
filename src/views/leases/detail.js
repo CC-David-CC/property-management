@@ -9,7 +9,7 @@ import { toast } from '../../ui/toast.js';
 import { navigate } from '../../ui/router.js';
 import { ACC, chargeableAccounts } from '../../core/accounts.js';
 import { kindLabel } from '../../core/ledger.js';
-import { leaseStatus, daysLeft, effectiveEnd, monthlyRent, renewalStatus, newRecurring, tenantName } from '../../core/leases.js';
+import { leaseStatus, daysLeft, effectiveEnd, monthlyRent, renewalStatus, newRecurring, tenantName, overlappingLease } from '../../core/leases.js';
 import { leaseTypeLabel } from '../../core/settings.js';
 import { addDays, addMonths } from '../../core/dates.js';
 import { primaryEmail, primaryPhone, telHref, formatAddress } from '../../core/format.js';
@@ -526,11 +526,23 @@ export function render(ctx) {
     const moveDate = textInput({ type: 'date', value: mo.date || (lease.end && lease.end >= app.today() ? lease.end : addDays(app.today(), 30)), required: true });
     const reason = textInput({ value: mo.reason || '', placeholder: 'Optional' });
     const forwarding = textarea({ value: mo.forwardingAddress || '', rows: 2, placeholder: 'Where to send the deposit refund and final statement' });
+    const error = h('p.form-error', { role: 'alert' });
     return formDialog({
       title: mo.date ? 'Edit move-out' : 'Record move-out',
       submitLabel: 'Save move-out',
-      body: h('div.stack', h('p.subtle', 'Recurring charges stop after the move-out date. Settle the deposit from the lease once the tenant has left.'), h('div.form-grid', field('Notice given on', notice), field('Move-out date', moveDate, { required: true })), field('Reason', reason), field('Forwarding address', forwarding)),
+      body: h('div.stack', h('p.subtle', 'Recurring charges stop after the move-out date. Settle the deposit from the lease once the tenant has left.'), h('div.form-grid', field('Notice given on', notice), field('Move-out date', moveDate, { required: true })), field('Reason', reason), field('Forwarding address', forwarding), error),
       onSubmit: () => {
+        const current = store.get('leases', lease.id);
+        if (!current) return false;
+        const last = effectiveEnd(current);
+        if (moveDate.value < current.start || (last && moveDate.value > last &&
+          overlappingLease(store.all('leases'), { ...current, moveOut: { date: moveDate.value } }))) {
+          error.textContent = moveDate.value < current.start
+            ? 'The move-out date cannot be before the lease starts.'
+            : 'This move-out date overlaps another lease for the unit.';
+          moveDate.focus();
+          return false;
+        }
         store.patch('leases', lease.id, (l) => {
           l.moveOut = { date: moveDate.value, noticeDate: notice.value || null, reason: reason.value.trim(), forwardingAddress: forwarding.value.trim() };
           if (l.renewal?.status !== 'accepted') l.renewal = { ...(l.renewal || {}), status: 'declined' };
@@ -544,6 +556,14 @@ export function render(ctx) {
   async function cancelMoveOut(lease) {
     const ok = await confirmDialog({ title: 'Cancel the move-out?', message: 'The lease continues and recurring charges resume.', confirmLabel: 'Cancel move-out' });
     if (!ok) return;
+    const current = store.get('leases', lease.id);
+    if (!current?.moveOut?.date) return;
+    const continued = { ...current, moveOut: null };
+    const end = effectiveEnd(continued);
+    if ((!end || end > current.moveOut.date) && overlappingLease(store.all('leases'), continued)) {
+      toast('The move-out cannot be cancelled because another lease covers the unit.', { type: 'error' });
+      return;
+    }
     store.patch('leases', lease.id, (l) => {
       delete l.moveOut;
       if (l.renewal?.status === 'declined') l.renewal = { ...l.renewal, status: 'not-started' };

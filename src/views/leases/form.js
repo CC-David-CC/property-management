@@ -14,7 +14,7 @@ import { toast } from '../../ui/toast.js';
 import { ACC, chargeableAccounts } from '../../core/accounts.js';
 import { buildCharge } from '../../core/ledger.js';
 import { newId } from '../../core/ids.js';
-import { leaseStatus, newRecurring, defaultPostingStart, monthlyRent, postDue, tenantName, effectiveEnd } from '../../core/leases.js';
+import { leaseStatus, newRecurring, defaultPostingStart, monthlyRent, postDue, tenantName, effectiveEnd, overlappingLease } from '../../core/leases.js';
 import { LEASE_TYPES } from '../../core/settings.js';
 import { addDays, addMonths } from '../../core/dates.js';
 import { personName } from '../../core/format.js';
@@ -82,14 +82,15 @@ export function render(ctx) {
     if (units.length === 1) unit.value = units[0].id;
   }
 
+  function conflictingLease() {
+    return overlappingLease(store.all('leases'), {
+      ...store.get('leases', existing?.id),
+      unitId: unit.value, start: start.value, type: type.value, end: end.value,
+    }, renewing?.id);
+  }
+
   function checkOccupancy() {
-    const s = start.value;
-    const e = type.value === 'at-will' ? null : end.value;
-    const clash = store.all('leases').find((l) => {
-      if (l.unitId !== unit.value || l.id === existing?.id || l.id === renewing?.id || l.draft) return false;
-      const lEnd = effectiveEnd(l) || (l.type === 'fixed' ? l.end : null);
-      return (!lEnd || lEnd >= s) && (!e || l.start <= e);
-    });
+    const clash = conflictingLease();
     occupancyNote.replaceChildren(
       ...(clash
         ? [h('div.notice.warning', icon('warning', 16), h('span', `This unit already has a lease for these dates: `, h('a', { href: `#/leases/${clash.id}` }, `${lookup.tenantNames(clash) || 'lease'}, ${leaseStatus(clash, today)}`), '. Record a move-out on that lease first if the tenant is leaving.'))]
@@ -382,6 +383,15 @@ export function render(ctx) {
     if (!start.value) return fail('Enter a start date.', start);
     if (type.value !== 'at-will' && end.value && end.value < start.value) return fail('The end date is before the start date.', end);
     if (type.value !== 'at-will' && !end.value) return fail('Enter an end date, or choose month-to-month.', end);
+    const current = existing && store.get('leases', existing.id);
+    if (current?.moveOut?.date && start.value > current.moveOut.date) return fail('The start date is after the recorded move-out.', start);
+    if (renewing && start.value <= renewing.start) return fail('The renewal must start after the original lease starts.', start);
+    const changesOccupancy = !live || unit.value !== current?.unitId || start.value !== current?.start ||
+      effectiveEnd({ ...current, type: type.value, end: end.value }) !== effectiveEnd(current || {});
+    if (!draft && changesOccupancy && conflictingLease()) {
+      checkOccupancy();
+      return fail('This unit already has a lease for these dates. Change the dates or save as a draft.', start);
+    }
     const pending = newTenants.filter((r) => r.first.value.trim() || r.last.value.trim());
     if (!draft && !tenantIds.length && !pending.length) return fail('Add at least one tenant.', picker.input);
     if (!draft && !(rent.cents > 0)) return fail('Enter the monthly rent.', rent);
@@ -496,7 +506,7 @@ export function render(ctx) {
     if (applicant && !draft) store.patch('applicants', applicant.id, { status: 'converted', leaseId: saved.id });
     else if (applicant) store.patch('applicants', applicant.id, { leaseId: saved.id });
 
-    if (!draft) {
+    if (!draft && app.settings().accounting?.autoPost !== false) {
       try {
         postDue(store, { index: app.ledger(), settings: app.settings(), today: app.today() });
       } catch (err) {

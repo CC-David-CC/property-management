@@ -5,6 +5,12 @@
 
 const formatters = new Map();
 
+// The project ledger stores hundredths of one currency unit.
+const currencyDigits = new Map(Intl.supportedValuesOf('currency').map(currency => [
+  currency, new Intl.NumberFormat('en', { style: 'currency', currency }).resolvedOptions().maximumFractionDigits,
+]));
+export const BOOK_CURRENCIES = [...currencyDigits].filter(([, digits]) => digits <= 2).map(([currency]) => currency);
+
 /** Whether Intl knows the currency code (a bad one would throw on every amount). */
 export function isCurrency(code) {
   try {
@@ -16,7 +22,7 @@ export function isCurrency(code) {
 }
 
 function formatter(currency, locale, opts = {}) {
-  const key = `${locale}|${currency}|${opts.notation || ''}`;
+  const key = `${locale}|${currency}|${opts.notation || ''}|${opts.minimumFractionDigits ?? ''}`;
   let f = formatters.get(key);
   if (!f) {
     f = new Intl.NumberFormat(locale, { style: 'currency', currency: isCurrency(currency) ? currency : 'USD', ...opts });
@@ -35,7 +41,9 @@ export function setMoneyDefaults({ currency, locale } = {}) {
 /** 12345 -> "$123.45" */
 export function formatMoney(cents, currency = defaults.currency, locale = defaults.locale) {
   const value = Number.isFinite(cents) ? cents : 0;
-  return formatter(currency, locale).format(value / 100);
+  const opts = value % 100 !== 0 && currencyDigits.get(currency) < 2
+    ? { minimumFractionDigits: 2, maximumFractionDigits: 2 } : {};
+  return formatter(currency, locale, opts).format(value / 100);
 }
 
 /** Compact form for charts and stat tiles: 1234500 -> "$12.3K". */

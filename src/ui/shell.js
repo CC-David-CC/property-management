@@ -112,7 +112,7 @@ function clearInvalidOnEdit() {
   document.addEventListener('change', clear, true);
 }
 
-export function buildShell() {
+export function buildShell({ portfolioButton } = {}) {
   clearInvalidOnEdit();
   initToasts();
   const store = app.store;
@@ -258,6 +258,7 @@ export function buildShell() {
       h('span.kbd', '/'),
     ),
     h('div.spacer'),
+    portfolioButton,
     h('button.icon-btn.show-mobile', { type: 'button', 'aria-label': 'Create', onClick: (e) => openCreateMenu(e.currentTarget) }, icon('plus', 20)),
     h(
       'a.icon-btn.desktop-only',

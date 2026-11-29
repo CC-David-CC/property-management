@@ -140,19 +140,24 @@ export function startViews(main) {
     flushLive();
   });
 
+  function canLeave() {
+    if (!active?.dirty?.()) return true;
+    return confirmDialog({
+      title: 'Discard unsaved changes?',
+      message: 'You have changes on this page that have not been saved.',
+      confirmLabel: 'Discard changes',
+      cancelLabel: 'Keep editing',
+      danger: true,
+    });
+  }
+
   async function show(r) {
     if (ignoreNext) {
       ignoreNext = false;
       return;
     }
     if (active?.dirty?.()) {
-      const leave = await confirmDialog({
-        title: 'Discard unsaved changes?',
-        message: 'You have changes on this page that have not been saved.',
-        confirmLabel: 'Discard changes',
-        cancelLabel: 'Keep editing',
-        danger: true,
-      });
+      const leave = await canLeave();
       if (!leave) {
         // Put the address back. Only a real change fires a hashchange to
         // ignore; navigating to the page already open fires none, and a
@@ -241,7 +246,7 @@ export function startViews(main) {
   if(!routesDefined){defineRoutes();routesDefined=true;}
   const unroute=onRoute(show);
   startRouter();
-  return {current:currentRoute,dispose(){token++;active?.dispose?.();active=null;controller.abort();unsubscribe();unroute();}};
+  return {current:currentRoute,canLeave,dispose(){token++;active?.dispose?.();active=null;controller.abort();unsubscribe();unroute();}};
 }
 
 function notFound() {

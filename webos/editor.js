@@ -12,53 +12,99 @@ import '../src/styles/workspace.css';
 import '../src/styles/reports.css';
 import '../src/styles/print.css';
 import {app} from '../src/app.js';
-import {createStore} from '../src/core/store.js';
-import {createMemoryBackend} from '../src/core/backend.js';
-import {exportBackup,validateBackup} from '../src/core/backup.js';
 import {startBookkeeping} from '../src/bookkeeping.js';
 import {setMoneyDefaults} from '../src/core/money.js';
+import {h} from '../src/ui/dom.js';
 import {buildShell} from '../src/ui/shell.js';
 import {startViews} from '../src/ui/viewhost.js';
 import {initTheme} from '../src/ui/theme.js';
 import {replaceProjectFiles,projectFile} from '../src/files.js';
+import {newBook,openPortfolio,savePortfolio,validBookName} from './project.js';
+import {showPortfolio} from './portfolio-dialog.js';
 
-const references=collections=>Object.values(collections).flat().flatMap(r=>r.attachments??[]);
 window.mountJsonProject({app:'property-management',version:1,async prepare(doc,identity){
-  let seed={},blobs=new Map();
-  if(doc){
-    const result=validateBackup(doc);
-    if(!result.ok) throw Error(result.error);
-    if(Object.values(doc.collections).some(rows=>!Array.isArray(rows)) ||
-       result.count!==Object.values(doc.collections).reduce((n,rows)=>n+rows.length,0)) throw Error('Invalid Property Management backup.');
-    const collections=result.byCollection;
-    for(const rows of Object.values(collections)) if(new Set(rows.map(r=>r.id)).size!==rows.length)throw Error('Invalid duplicate record.');
-    const properties=new Set((collections.properties??[]).map(r=>r.id));
-    const units=new Map((collections.units??[]).map(r=>[r.id,r.propertyId]));
-    if([...units.values()].some(id=>!properties.has(id)) || (collections.leases??[]).some(l=>!units.has(l.unitId) || units.get(l.unitId)!==l.propertyId)) {
-      throw Error('Invalid property or unit association.');
-    }
-    blobs=window.projectAttachments.unpack(references(collections),doc.files);
-    seed={settings:result.settings,collections};
+  const codec=window.projectAttachments;
+  const {books,activeId,blobs}=await openPortfolio(doc,codec);
+  let current=books.find(book=>book.id===activeId);
+  let shell,views,portfolioButton,changed,switching=false,disposed=false;
+  const subscriptions=[];
+
+  function updateCurrency(){
+    const currency=current.store.state.settings.currency;
+    setMoneyDefaults({currency});
+    portfolioButton.textContent='Portfolio · '+currency;
+    portfolioButton.title=`Open portfolio (current book: ${current.name})`;
   }
-  const store=createStore({backend:createMemoryBackend(seed)});
-  await store.init();
-  let shell,views,unsubscribe,stopAccounting;
+
+  function watch(book){
+    const unsubscribe=book.store.subscribe(names=>{
+      if(book===current && names.has('settings')) updateCurrency();
+      if([...names].some(name=>name!=='sync')) changed();
+    });
+    const stopAccounting=startBookkeeping(book.store,{today:app.today});
+    subscriptions.push(unsubscribe,stopAccounting);
+  }
+
+  function draw(){
+    views?.dispose();
+    shell?.dispose();
+    app.store=current.store;
+    history.replaceState({},'',location.pathname+location.search+'#/properties');
+    portfolioButton=h('button.btn.sm',{type:'button','aria-label':'Portfolio',onClick:openBooks});
+    updateCurrency();
+    shell=buildShell({portfolioButton});
+    document.querySelector('#app').replaceChildren(shell.root);
+    views=startViews(shell.main);
+  }
+
+  async function moveTo(resolveBook,close){
+    if(switching) return;
+    switching=true;
+    try{
+      if(!await views.canLeave() || disposed) return;
+      const book=await resolveBook();
+      if(disposed) return;
+      if(!books.includes(book)){
+        books.push(book);
+        watch(book);
+      }
+      current=book;
+      close();
+      draw();
+      changed();
+    }finally{
+      switching=false;
+    }
+  }
+
+  function openBooks(){
+    showPortfolio({
+      books:()=>books,active:()=>current,
+      switchBook:(id,close)=>moveTo(()=>books.find(book=>book.id===id),close),
+      addBook:(name,currency,close)=>moveTo(()=>newBook(name,currency),close),
+      renameBook:(id,name)=>{
+        if(!validBookName(name)) return;
+        books.find(book=>book.id===id).name=name;
+        updateCurrency();
+        changed();
+      },
+    });
+  }
+
   return {
-    activate(changed){
-      app.env='webos';app.store=store;app.user={uuid:identity.owner,username:identity.displayName};
-      replaceProjectFiles(blobs);initTheme();setMoneyDefaults({currency:store.state.settings.currency});
-      history.replaceState({},'',location.pathname+location.search+'#/properties');
-      shell=buildShell();document.querySelector('#app').replaceChildren(shell.root);views=startViews(shell.main);
-      stopAccounting=startBookkeeping(store,{today:app.today});
-      unsubscribe=store.subscribe(names=>{
-        if(names.has('settings'))setMoneyDefaults({currency:store.state.settings.currency});
-        if([...names].some(n=>n!=='sync'))changed();
-      });
+    activate(onChange){
+      changed=onChange;
+      app.env='webos';app.user={uuid:identity.owner,username:identity.displayName};
+      replaceProjectFiles(blobs);initTheme();
+      draw();
+      books.forEach(watch);
     },
-    dispose(){stopAccounting();unsubscribe();views.dispose();shell.dispose();},
-    async snapshot(){
-      const backup=structuredClone(exportBackup(store));
-      return {...backup,files:await window.projectAttachments.pack(references(backup.collections),projectFile)};
+    dispose(){
+      disposed=true;
+      for(const stop of subscriptions) stop();
+      views.dispose();
+      shell.dispose();
     },
+    snapshot:()=>savePortfolio(books,current.id,codec,projectFile),
   };
 }});

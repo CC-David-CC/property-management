@@ -9,6 +9,7 @@ import { pageHeader, field, textInput, textarea, select, moneyInput, segmented }
 import { getThemeMode, setThemeMode } from '../ui/theme.js';
 import { LEASE_TYPES } from '../core/settings.js';
 import { bankAccounts } from '../core/accounts.js';
+import { BOOK_CURRENCIES } from '../core/money.js';
 import { money } from './common.js';
 import { teamSection } from './settings/team.js';
 import { listsSection } from './settings/lists.js';
@@ -82,6 +83,8 @@ function switchField(name, label, checked, hint) {
 function companySection() {
   const s = app.settings();
   const c = s.company || {};
+  const currencyLocked = app.env === 'webos' && ['properties', 'transactions', 'budgets', 'reconciliations']
+    .some(collection => app.store.all(collection).length > 0);
   const f = (label, key, opts = {}) => field(label, textInput({ name: key, value: c[key] || '', type: opts.type || 'text', autocomplete: opts.ac || 'off' }), { span2: opts.span2 });
   return h(
     'div.stack.settings-stack',
@@ -102,10 +105,14 @@ function companySection() {
       title: 'Regional',
       body: h(
         'div.form-grid',
-        field('Currency', select({ name: 'currency', value: s.currency, options: ['USD', 'CAD', 'EUR', 'GBP', 'AUD', 'NZD', 'ZAR', 'INR', 'MXN', 'BRL', 'JPY', 'CHF', 'SEK', 'NOK', 'DKK'].map((x) => ({ value: x, label: x })) })),
+        field('Currency', select({ name: 'currency', value: s.currency, options: BOOK_CURRENCIES, disabled: currencyLocked }),
+          { hint: currencyLocked ? 'Open Portfolio to create a book in another currency.' : 'Choose the currency before entering properties or postings.' }),
         field('Week starts on', select({ name: 'weekStart', value: String(s.weekStart || 0), options: [{ value: '0', label: 'Sunday' }, { value: '1', label: 'Monday' }, { value: '6', label: 'Saturday' }] })),
       ),
-      collect: (form) => ({ currency: val(form, 'currency'), weekStart: Number(val(form, 'weekStart')) || 0 }),
+      collect: (form) => ({
+        ...(currencyLocked ? {} : { currency: val(form, 'currency') }),
+        weekStart: Number(val(form, 'weekStart')) || 0,
+      }),
     }),
   );
 }

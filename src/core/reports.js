@@ -6,6 +6,7 @@
  * Every function is pure: (store, params, { today, ledger }) -> data.
  * Money is integer cents; dates are 'YYYY-MM-DD'.
  */
+import { coversUnit } from './lease-spaces.js';
 import { ACC } from './accounts.js';
 import { addDays, diffDays, localDate } from './dates.js';
 import { billStatus, leaseBalanceAsOf, leaseEffect } from './ledger.js';
@@ -35,7 +36,7 @@ function properties(store, propertyIds) {
 
 /** The lease occupying a unit on a date. */
 function leaseOn(leases, unitId, date) {
-  return leases.find((l) => l.unitId === unitId && leaseStatus(l, date) === 'active') || null;
+  return leases.find((l) => coversUnit(l, unitId) && leaseStatus(l, date) === 'active') || null;
 }
 
 // ---- Rentals ---------------------------------------------------------------------------
@@ -53,7 +54,8 @@ export function rentRoll(store, { propertyIds = null, asOf = null } = {}, { toda
     const units = store.all('units').filter((u) => u.propertyId === p.id);
     for (const u of units) {
       const lease = leaseOn(leases, u.id, date);
-      const info = lease ? ledger.lease(lease.id) : null;
+      const billedHere = lease?.unitId === u.id;
+      const info = billedHere ? ledger.lease(lease.id) : null;
       rows.push({
         propertyId: p.id,
         property: p.name,
@@ -66,7 +68,7 @@ export function rentRoll(store, { propertyIds = null, asOf = null } = {}, { toda
         start: lease?.start || '',
         end: lease ? effectiveEnd(lease) || lease.end || '' : '',
         marketRent: Number(u.marketRent) || 0,
-        rent: lease ? monthlyRent(lease, date) : 0,
+        rent: billedHere ? monthlyRent(lease, date) : 0,
         deposit: info ? (past ? held.get(lease.id) || 0 : info.deposits) : 0,
         balance: info ? (past ? leaseBalanceAsOf(info, date) : info.balance) : 0,
       });
@@ -167,7 +169,7 @@ export function vacancy(store, { asOf = null, propertyIds = null } = {}, { today
   for (const p of properties(store, propertyIds)) {
     for (const u of store.all('units').filter((x) => x.propertyId === p.id)) {
       if (leaseOn(leases, u.id, date)) continue;
-      const mine = leases.filter((l) => l.unitId === u.id);
+      const mine = leases.filter((l) => coversUnit(l, u.id));
       const ended = mine
         .map((l) => effectiveEnd(l))
         .filter((d) => d && d < date)

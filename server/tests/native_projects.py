@@ -63,6 +63,10 @@ def verify(database, opening):
         second_owner={**doc['collections']['owners'][0],'id':'coowner'}
         doc['collections']['owners'].append(second_owner)
         doc['collections']['properties'][0]['owners']=[{'ownerId':'mara-vale','pct':62.5},{'ownerId':'coowner','pct':37.5}]
+        units=doc['collections']['units']
+        units.extend([{**units[0],'id':key,'name':key} for key in ('suite-b','bay-c')])
+        leases[0]['additionalUnitIds']=['bay-c','suite-b']
+        leases[0]['guarantees']=[{'partyId':tenants[1]['id'],'unitId':'suite-b'}]
         original_bytes=base64.b64decode(os.environ['WEBOS_NATIVE_TEST_PDF'],validate=True)
         assert original_bytes.startswith(b'%PDF-')
         doc['files']={'lease-evidence.pdf':base64.b64encode(original_bytes).decode()}
@@ -80,6 +84,15 @@ def verify(database, opening):
         denied('digest-only replacement refused even for identical bytes',lambda:save(doc,stored,False),'WF409')
         for label,change in [
             ('unit in another property',lambda d:d['collections']['leases'][0].update(propertyId='other')),
+            ('same space twice',lambda d:d['collections']['leases'][0].update(additionalUnitIds=['suite-b','suite-b'])),
+            ('primary appears again',lambda d:d['collections']['leases'][0].update(additionalUnitIds=[units[0]['id']])),
+            ('unknown covered unit',lambda d:d['collections']['leases'][0].update(additionalUnitIds=['no-suite'])),
+            ('overlapping lease on additional space',lambda d:d['collections']['leases'][1].update(additionalUnitIds=['suite-b'])),
+            ('guarantee exceeds covered spaces',lambda d:d['collections']['leases'][0]['guarantees'][0].update(unitId=units[1]['id'])),
+            ('guarantee missing party',lambda d:d['collections']['leases'][0]['guarantees'][0].update(partyId='absent')),
+            ('duplicate guarantee',lambda d:d['collections']['leases'][0]['guarantees'].__imul__(2)),
+            ('unknown guarantee field',lambda d:d['collections']['leases'][0]['guarantees'][0].update(assumed=True)),
+            ('wrong scope shape',lambda d:d['collections']['leases'][0].update(additionalUnitIds=None)),
             ('unknown tenant',lambda d:d['collections']['leases'][0].update(tenantIds=['missing'])),
             ('repeated tenant',lambda d:d['collections']['leases'][0].update(tenantIds=['tenant-01','tenant-01'])),
             ('invalid calendar date',lambda d:d['collections']['leases'][0].update(start='2027-02-30')),
@@ -109,6 +122,10 @@ def verify(database, opening):
         db.execute('RESET ROLE')
         snap,book=db.execute("""SELECT n.snapshot,b.book FROM webos_property.native_revision n JOIN webos_property.book b USING(snapshot)
           WHERE (n.owner_subject,n.item,n.ordinal)=(%s,%s,%s)""",(owner,returned[0],returned[1])).fetchone()
+        scope=(book,leases[0]['id'])
+        assert db.execute('SELECT unit FROM webos_property.lease_space WHERE book=%s AND lease=%s ORDER BY position',scope).fetchall()==[(units[0]['id'],),('bay-c',),('suite-b',)]
+        assert db.execute('SELECT party,unit FROM webos_property.lease_guarantee WHERE book=%s AND lease=%s',scope).fetchall()==[(tenants[1]['id'],'suite-b')]
+        checks.append('three covered units, two occupants, one explicitly scoped nonresident guarantor')
         assert db.execute('SELECT tenant FROM webos_property.lease_tenant WHERE book=%s AND lease=%s ORDER BY position',(book,leases[0]['id'])).fetchall()==[(tenants[2]['id'],),(tenants[0]['id'],)]
         assert db.execute('SELECT sum(amount),count(*) FROM webos_property.posting_line WHERE book=%s',(book,)).fetchone()==(0,2)
         assert db.execute('SELECT channel,count(*) FROM webos_property.contact WHERE book=%s AND id=%s GROUP BY channel ORDER BY channel',

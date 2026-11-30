@@ -1,6 +1,7 @@
 import { OPEN_WORK_ORDER } from './counts.js';
 import { propertyCalendar, today } from './dates.js';
 import { computeIndex } from './ledger.js';
+import { leaseUnits } from './lease-spaces.js';
 import { leaseStatus } from './leases.js';
 
 export function summarizeBook(book, now = new Date()) {
@@ -26,7 +27,9 @@ export function summarizeBook(book, now = new Date()) {
     const info = ledgerOn(row.date).lease(lease.id);
     row.balance += Math.max(0, info.balance);
     row.deposits += info.deposits;
-    if (leaseStatus(lease, row.date) === 'active') occupied.add(lease.unitId);
+    if (leaseStatus(lease, row.date) === 'active') {
+      for (const id of leaseUnits(lease)) occupied.add(id);
+    }
   }
   for (const unit of store.all('units')) {
     const row = rows.get(unit.propertyId);

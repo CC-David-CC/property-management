@@ -183,7 +183,7 @@ export function render(ctx) {
   }
 
   function moreMenu(btn, t) {
-    const onLease = tenantLeases(t.id).length > 0;
+    const onLease = tenantLeases(t.id).length > 0 || app.store.all('leases').some(l => l.guarantees?.some(g => g.partyId === t.id));
     openMenu(btn, [
       { label: 'Edit tenant', icon: 'pencil', href: `#/tenants/${t.id}/edit` },
       { label: 'New lease', icon: 'file-signature', href: `#/leases/new?tenantId=${t.id}` },
@@ -194,7 +194,7 @@ export function render(ctx) {
         icon: 'trash',
         danger: true,
         disabled: onLease,
-        description: onLease ? 'Tenants on a lease cannot be deleted' : null,
+        description: onLease ? 'This person is named on a lease or guarantee' : null,
         run: () => deleteWithUndo('tenants', t, { title: `Delete ${personName(t)}?`, label: 'Tenant deleted', after: () => navigate('/tenants') }),
       },
     ]);

@@ -252,6 +252,7 @@ export function render(ctx) {
     const ledger = app.ledger();
     const sorted = [...units].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
     const leaseOf = (u) => occ.get(u.id) || null;
+    const billedHere = (u) => leaseOf(u)?.unitId === u.id;
     const columns = [
       { id: 'name', label: 'Unit', sort: (u) => u.name, render: (u) => h('a.primary-link', { href: `#/units/${u.id}` }, u.name) },
       { id: 'size', label: 'Beds / baths', render: (u) => [u.beds ?? '', u.baths ?? ''].some((x) => x !== '' && x !== null) ? `${u.beds ?? 0} bd / ${u.baths ?? 0} ba` : h('span.subtle', 'Not set') },
@@ -260,7 +261,7 @@ export function render(ctx) {
       { id: 'status', label: 'Status', sort: (u) => unitStatus(u), render: (u) => statusPill(unitStatus(u)) },
       { id: 'tenants', label: 'Tenants', render: (u) => (leaseOf(u) ? h('a', { href: `#/leases/${leaseOf(u).id}` }, lookup.tenantNames(leaseOf(u)) || 'No tenants') : h('span.subtle', 'None')) },
       { id: 'end', label: 'Lease end', sort: (u) => (leaseOf(u) ? effectiveEnd(leaseOf(u)) || leaseOf(u).end || '' : ''), render: (u) => (leaseOf(u) ? date(effectiveEnd(leaseOf(u)) || leaseOf(u).end) || h('span.subtle', 'Month-to-month') : '') },
-      { id: 'balance', label: 'Balance', align: 'r', sort: (u) => (leaseOf(u) ? ledger.lease(leaseOf(u).id).balance : 0), render: (u) => (leaseOf(u) ? balanceCell(ledger.lease(leaseOf(u).id).balance) : '') },
+      { id: 'balance', label: 'Balance', align: 'r', sort: (u) => (billedHere(u) ? ledger.lease(leaseOf(u).id).balance : 0), render: (u) => (billedHere(u) ? balanceCell(ledger.lease(leaseOf(u).id).balance) : '') },
       { id: 'actions', label: '', srLabel: 'Actions', render: (u) => moreButton((btn) => unitMenu(btn, p, u), `Actions for unit ${u.name}`) },
     ];
     return h(
@@ -282,7 +283,7 @@ export function render(ctx) {
             'a.mobile-row',
             { href: `#/units/${u.id}` },
             h('div.grow', h('div.m-title', u.name), h('div.m-sub', leaseOf(u) ? lookup.tenantNames(leaseOf(u)) || 'Occupied' : `Market rent ${money(u.marketRent || 0)}`)),
-            h('div.m-end', statusPill(unitStatus(u)), leaseOf(u) && ledger.lease(leaseOf(u).id).balance > 0 ? h('span.num.owed', money(ledger.lease(leaseOf(u).id).balance)) : null),
+            h('div.m-end', statusPill(unitStatus(u)), billedHere(u) && ledger.lease(leaseOf(u).id).balance > 0 ? h('span.num.owed', money(ledger.lease(leaseOf(u).id).balance)) : null),
           ),
         empty: emptyState({ icon: 'door', title: 'No units yet', text: 'Add the units you rent out at this property.', headingLevel: 3, actions: [h('button.btn.primary', { type: 'button', onClick: () => unitDialog(p.id) }, icon('plus', 16), 'Add unit')] }),
       }),

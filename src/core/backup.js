@@ -5,6 +5,8 @@
  * monthly 'tx.YYYY-MM' collections), which keeps a backup a faithful copy
  * of what is stored. Restoring accepts physical or logical names.
  */
+import { overlappingLease } from './leases.js';
+import { scopeError } from './lease-spaces.js';
 import { isBalanced } from './ledger.js';
 import { isPropertyTimeZone } from './dates.js';
 import { COLLECTIONS, logicalName, physicalName } from './store.js';
@@ -64,6 +66,17 @@ export function validateBackup(data) {
     }
     (byCollection[coll] ||= []).push(...good);
     count += good.length;
+  }
+  const units = new Set((byCollection.units || []).map(unit => unit.id));
+  const parties = new Set((byCollection.tenants || []).map(party => party.id));
+  const leases = byCollection.leases || [];
+  for (const lease of leases) {
+    const error = scopeError(lease, units, parties);
+    if (error) return { ok: false, error };
+    if (!lease.draft && lease.additionalUnitIds?.some(unitId =>
+      overlappingLease(leases, { ...lease, unitId, additionalUnitIds: [] }))) {
+      return { ok: false, error: 'Covered unit already has a lease for those dates.' };
+    }
   }
   return { ok: true, count, byCollection, settings: data.settings && typeof data.settings === 'object' ? data.settings : null };
 }

@@ -87,8 +87,8 @@ export function render(ctx) {
         h(
           'div.rn-lease-summary',
           h('div', h('div.section-title', 'Tenants'), h('div.rn-people', lease.tenantIds.length ? lease.tenantIds.map((t) => h('a', { href: `#/tenants/${t}` }, lookup.tenantNames({ tenantIds: [t] }))) : h('span.subtle', 'None'))),
-          h('div', h('div.section-title', 'Rent'), h('div.num.rn-big', money(monthlyRent(lease, app.today(u.propertyId)))), h('div.subtle', typeLabel(lease.type))),
-          h('div', h('div.section-title', 'Balance'), h('div.rn-big', balanceCell(info.balance)), info.lastPayment ? h('div.subtle', `Last paid ${date(info.lastPayment.date)}`) : h('div.subtle', 'No payments yet')),
+          h('div', h('div.section-title', 'Lease rent'), h('div.num.rn-big', money(monthlyRent(lease, app.today(u.propertyId)))), h('div.subtle', typeLabel(lease.type))),
+          h('div', h('div.section-title', 'Lease balance'), h('div.rn-big', balanceCell(info.balance)), info.lastPayment ? h('div.subtle', `Last paid ${date(info.lastPayment.date)}`) : h('div.subtle', 'No payments yet')),
           h('div', h('div.section-title', 'Ends'), h('div.rn-big', end ? date(end) : 'Month-to-month'), lease.moveOut?.date ? h('div.subtle', 'Moving out') : null),
         ),
         h(

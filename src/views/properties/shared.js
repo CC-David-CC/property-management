@@ -8,6 +8,7 @@ import { app, lookup, occupancyMap } from '../../app.js';
 import { field, textInput, textarea, moneyInput } from '../../ui/components.js';
 import { formDialog } from '../../ui/dialog.js';
 import { toast } from '../../ui/toast.js';
+import { coversUnit, leaseUnits } from '../../core/lease-spaces.js';
 import { leaseStatus, monthlyRent, effectiveEnd } from '../../core/leases.js';
 import { ACC } from '../../core/accounts.js';
 import { addDays } from '../../core/dates.js';
@@ -26,7 +27,8 @@ export function recordsUsing({ propertyId = null, unitId = null }) {
   const onTx = (t) => on(t) || t.lines.some(on);
   const uses = [];
   const check = (coll, label, pred = on) => store.all(coll).some(pred) && uses.push(label);
-  check('leases', 'leases');
+  check('leases', 'leases', lease => unitId ? coversUnit(lease, unitId) :
+    leaseUnits(lease).some(id => store.get('units', id)?.propertyId === propertyId) || on(lease));
   check('transactions', 'transactions', onTx);
   check('workOrders', 'work orders');
   check('tasks', 'tasks');
@@ -55,7 +57,7 @@ export function propertyFigures(propertyId) {
     const l = occ.get(u.id);
     if (l) {
       occupied++;
-      rent += monthlyRent(l, today);
+      if (u.id === l.unitId) rent += monthlyRent(l, today);
     }
   }
   let balance = 0;

@@ -2,6 +2,7 @@
  * Leasing logic shared by listings, applicants and renewals. The functions
  * that take plain data are pure and unit tested.
  */
+import { leaseUnits } from '../../core/lease-spaces.js';
 import { addDays, diffDays } from '../../core/dates.js';
 import { daysLeft, effectiveEnd, leaseStatus, monthlyRent, renewalStatus } from '../../core/leases.js';
 
@@ -17,8 +18,10 @@ export function listingCandidates({ units, properties, leases, applicants = [], 
   const byUnit = new Map();
   for (const l of leases) {
     if (l.draft) continue;
-    if (!byUnit.has(l.unitId)) byUnit.set(l.unitId, []);
-    byUnit.get(l.unitId).push(l);
+    for (const id of leaseUnits(l)) {
+      if (!byUnit.has(id)) byUnit.set(id, []);
+      byUnit.get(id).push(l);
+    }
   }
   const openApplicants = new Map();
   for (const a of applicants) {

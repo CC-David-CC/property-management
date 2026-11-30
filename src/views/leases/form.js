@@ -1,3 +1,4 @@
+import { leaseSpaceFields } from './spaces.js';
 /**
  * Create, edit, activate or renew a lease. One sectioned page: unit, term,
  * tenants, rent, other recurring charges, deposit and late fees.
@@ -48,6 +49,7 @@ export function render(ctx) {
     unitId: renewing?.unitId || applicant?.unitId || ctx.query.unitId || '',
     type: renewing?.type === 'at-will' ? 'at-will' : renewing?.type || settings.leases?.type || 'fixed-rollover',
     start: renewing ? startDefault : applicant?.moveIn || today,
+    additionalUnitIds: renewing?.additionalUnitIds || [],
     tenantIds: renewing ? [...(renewing.tenantIds || [])] : [],
   };
   const rentSrc = existing ? existing.recurring?.find((r) => r.accountId === ACC.rent) : renewing ? renewing.recurring?.find((r) => r.accountId === ACC.rent && (!r.end || r.end >= today)) : null;
@@ -59,7 +61,9 @@ export function render(ctx) {
   let unit = unitSelect({ propertyId: base.propertyId, value: base.unitId, empty: 'Select a unit', required: true });
   const unitField = field('Unit', unit, { required: true });
   const occupancyNote = h('div', { 'aria-live': 'polite' });
+  const scope = leaseSpaceFields(base, () => unit.value, () => { touch(); checkOccupancy(); });
   const unitChanged = () => {
+    scope.refreshSpaces();
     touch();
     const u = lookup.unit(unit.value);
     if (!existing && !renewing && u && !rentTouched) rent.cents = u.listing?.rent || u.marketRent || 0;
@@ -94,7 +98,7 @@ export function render(ctx) {
   function conflictingLease() {
     return overlappingLease(store.all('leases'), {
       ...store.get('leases', existing?.id),
-      unitId: unit.value, start: start.value, type: type.value, end: end.value,
+      unitId: unit.value, additionalUnitIds: scope.fields().additionalUnitIds, start: start.value, type: type.value, end: end.value,
     }, renewing?.id);
   }
 
@@ -307,7 +311,7 @@ export function render(ctx) {
     'form.lf-form',
     { novalidate: true },
     error,
-    section('Unit', 'door', h('div.form-grid', field('Property', property, { required: true }), unitField), occupancyNote),
+    section('Unit', 'door', h('div.form-grid', field('Property', property, { required: true }), unitField), occupancyNote, scope.node),
     section('Term', 'calendar-range', h('div.form-grid', field('Lease type', type), field('Signed on', signed)), h('div.form-grid', field('Start date', start, { required: true }), endField), termNote),
     section(
       'Tenants',
@@ -389,13 +393,17 @@ export function render(ctx) {
     for (const el of form.querySelectorAll('[aria-invalid]')) el.removeAttribute('aria-invalid');
     if (!property.value) return fail('Choose a property.', property);
     if (!unit.value) return fail('Choose a unit.', unit);
+    const scopeFailure = scope.error();
+    if (scopeFailure) return fail(scopeFailure);
     if (!start.value) return fail('Enter a start date.', start);
     if (type.value !== 'at-will' && end.value && end.value < start.value) return fail('The end date is before the start date.', end);
     if (type.value !== 'at-will' && !end.value) return fail('Enter an end date, or choose month-to-month.', end);
     const current = existing && store.get('leases', existing.id);
     if (current?.moveOut?.date && start.value > current.moveOut.date) return fail('The start date is after the recorded move-out.', start);
     if (renewing && start.value <= renewing.start) return fail('The renewal must start after the original lease starts.', start);
-    const changesOccupancy = !live || unit.value !== current?.unitId || start.value !== current?.start ||
+    const coverage = scope.fields();
+    const changedSpaces = JSON.stringify(coverage.additionalUnitIds) !== JSON.stringify(current?.additionalUnitIds || []);
+    const changesOccupancy = !live || changedSpaces || unit.value !== current?.unitId || start.value !== current?.start ||
       effectiveEnd({ ...current, type: type.value, end: end.value }) !== effectiveEnd(current || {});
     if (!draft && changesOccupancy && conflictingLease()) {
       checkOccupancy();
@@ -457,6 +465,8 @@ export function render(ctx) {
       ...(latest || {}),
       propertyId: property.value,
       unitId: unit.value,
+      ...(coverage.additionalUnitIds.length || latest?.additionalUnitIds ? { additionalUnitIds: coverage.additionalUnitIds } : {}),
+      ...(coverage.guarantees.length || latest?.guarantees ? { guarantees: coverage.guarantees } : {}),
       tenantIds: [...new Set(tenantIds)],
       type: type.value,
       start: start.value,

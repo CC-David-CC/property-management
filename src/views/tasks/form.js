@@ -8,6 +8,7 @@ import { toast } from '../../ui/toast.js';
 import { addDays } from '../../core/dates.js';
 import { displayName, personName } from '../../core/format.js';
 import { PRIORITIES, TASK_KINDS, statusLabel, TASK_STATUSES } from '../../core/status.js';
+import { coversUnit, leaseUnits } from '../../core/lease-spaces.js';
 import { leaseStatus } from '../../core/leases.js';
 import { memberSelect, propertyUnitFields } from '../common.js';
 import { currentMember } from './list.js';
@@ -18,7 +19,8 @@ export function tenantsFor(store, { propertyId, unitId }, today) {
   const ids = new Set();
   for (const l of store.all('leases')) {
     if (l.draft) continue;
-    if (unitId ? l.unitId !== unitId : l.propertyId !== propertyId) continue;
+    if (unitId ? !coversUnit(l, unitId) : l.propertyId !== propertyId &&
+        !leaseUnits(l).some(id => store.get('units', id)?.propertyId === propertyId)) continue;
     if (leaseStatus(l, today) === 'past') continue;
     for (const id of l.tenantIds || []) ids.add(id);
   }

@@ -99,6 +99,11 @@ export function render(ctx) {
       body: kvList([
         ['Property', property ? h('a', { href: `#/properties/${property.id}` }, property.name) : null],
         ['Unit', unit && !property?.singleUnit ? h('a', { href: `#/units/${unit.id}` }, unit.name) : null],
+        ['Additional covered spaces', lease.additionalUnitIds?.length ? h('ul', lease.additionalUnitIds.map(id =>
+          h('li', h('a', { href: '#/units/' + id }, lookup.unitLabel(id))))) : null],
+        ['Scoped guarantees', lease.guarantees?.length ? h('ul', lease.guarantees.map(g =>
+          h('li', h('a', { href: '#/tenants/' + g.partyId }, tenantName(store.get('tenants', g.partyId))),
+            ' — ', h('a', { href: '#/units/' + g.unitId }, lookup.unitLabel(g.unitId))))) : null],
         ['Lease number', lease.number ? String(lease.number) : null],
         ['Type', leaseTypeLabel(lease.type)],
         ['Start', date(lease.start)],

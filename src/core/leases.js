@@ -11,6 +11,7 @@
  * When two devices (or two team members) post at the same moment they write
  * the same records instead of duplicates.
  */
+import { coversUnit, leaseUnits } from './lease-spaces.js';
 import { ACC } from './accounts.js';
 import { addDays, addMonths, diffDays, endOfMonth, pad, toISODate } from './dates.js';
 import { buildCharge, buildApplyPrepayment, leaseBalanceAsOf } from './ledger.js';
@@ -36,8 +37,9 @@ export function effectiveEnd(lease) {
 export function overlappingLease(leases, target, predecessorId) {
   if (!target.unitId || !target.start) return undefined;
   const end = effectiveEnd(target);
+  const spaces = leaseUnits(target);
   return leases.find(lease => {
-    if (lease.unitId !== target.unitId || lease.id === target.id || lease.id === predecessorId || lease.draft) return false;
+    if (!spaces.some(id => coversUnit(lease, id)) || lease.id === target.id || lease.id === predecessorId || lease.draft) return false;
     const last = effectiveEnd(lease);
     return (!last || last >= target.start) && (!end || lease.start <= end);
   });
@@ -123,7 +125,7 @@ export function unitLabel(property, unit) {
 export function unitLeases(store, unitId) {
   return store
     .all('leases')
-    .filter((l) => l.unitId === unitId)
+    .filter((l) => coversUnit(l, unitId))
     .sort((a, b) => (a.start < b.start ? 1 : -1));
 }
 
@@ -135,7 +137,10 @@ export function currentLease(store, unitId, today) {
 /** Occupancy index: unitId -> active lease. One pass over leases. */
 export function occupancy(leases, today, todayForLease = () => today) {
   const m = new Map();
-  for (const l of leases) if (leaseStatus(l, todayForLease(l)) === 'active' && !m.has(l.unitId)) m.set(l.unitId, l);
+  for (const lease of leases) {
+    if (leaseStatus(lease, todayForLease(lease)) !== 'active') continue;
+    for (const id of leaseUnits(lease)) if (!m.has(id)) m.set(id, lease);
+  }
   return m;
 }
 

@@ -72,6 +72,7 @@ def rehearse(database, opening, oracle):
             raise AssertionError(reason)
         check.append(reason)
 
+    sql("INSERT INTO webos_files.app_preview VALUES ('property-management',%s),('accounting',%s) ON CONFLICT DO NOTHING",(owner,owner))
     session, outsider = login(owner), login(other)
     desired = deepcopy(opening)
     book = {'profile':{'id':'vale','name':'Vale Homes','timeZone':'UTC'},
@@ -126,6 +127,11 @@ def rehearse(database, opening, oracle):
         closed_row=save(target,closed,dst)
         refused('closed destination preserves pending rent','WF409',lambda:deliver(event))
         reopened=save(target,desired,closed_row)
+    sql("DELETE FROM webos_files.app_preview WHERE app='accounting' AND subject=%s",(owner,))
+    with actor(session):
+        assert first('SELECT webos_accounting.advance()') is None
+        refused('withdrawn Accounting enrollment stops direct delivery','42501',lambda:deliver(event))
+    sql("INSERT INTO webos_files.app_preview VALUES ('accounting',%s)",(owner,))
     with actor(session,rollback=True):
         deliver(event)
     session=login(owner)

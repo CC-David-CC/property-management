@@ -21,6 +21,7 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
 DECLARE who text:=webos_teams.manager(team); source_project_id uuid; destination_id uuid; source_file record; dest_file record;
     src_row webos_property.book; dst_row webos_accounting.book; ch webos_accounting.route; native text;
 BEGIN
+    IF NOT webos_files.preview_available('property-management') THEN RAISE EXCEPTION 'Property preview unavailable' USING ERRCODE='42501'; END IF;
     PERFORM pg_advisory_xact_lock(4831,0);
     IF lower(src[cardinality(src)]) NOT LIKE '%.propertymgmt' OR jsonb_typeof(mapping) IS DISTINCT FROM 'object'
         OR mapping='{}' OR EXISTS(SELECT FROM jsonb_each(mapping) m WHERE jsonb_typeof(m.value)<>'string')

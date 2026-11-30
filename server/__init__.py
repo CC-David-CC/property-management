@@ -38,7 +38,9 @@ def dispatch(store, principal, request):
         if op == 'work-list':
             businesses = db.execute('SELECT * FROM webos_teams.my_businesses()').fetchall()
             assignments = db.execute('SELECT * FROM webos_property.list_assignments()').fetchall()
-            return {'rentPosting': bool(getattr(store, 'on_project_activity', None)),
+            rent_posting = bool(getattr(store, 'on_project_activity', None)) and db.execute(
+                "SELECT webos_files.preview_available('accounting')").fetchone()[0]
+            return {'rentPosting': rent_posting,
                     'businesses': [{'id': str(key), 'name': name, 'role': role} for key, name, role in businesses],
                     'assignments': [{'business': str(team), 'name': name, 'project': str(project), 'file': filename,
                                      'book': book, 'job': job}

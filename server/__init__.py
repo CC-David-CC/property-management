@@ -9,12 +9,14 @@ from webos_storage.policy import Denied, exact, parts
 FIELDS = {
     'rent-route': ('business','path','revision','book','destination','destinationRevision','destinationBook','accounts','referenceDomain'),
     'rent-status': ('business','path'),
+    'vendor-status': ('business','path'),
     'work-list': (), 'business-create': ('business', 'name'),
     'worker-membership': ('business', 'worker', 'active'),
     'work-assign': ('business', 'path', 'revision', 'book', 'job', 'worker'),
     'work-open': ('business', 'project', 'book', 'job'),
     'work-complete': ('business', 'project', 'book', 'job', 'revision', 'date'),
 }
+FIELDS['vendor-route'] = FIELDS['rent-route']
 
 
 def identifier(value):
@@ -40,18 +42,24 @@ def dispatch(store, principal, request):
             assignments = db.execute('SELECT * FROM webos_property.list_assignments()').fetchall()
             rent_posting = bool(getattr(store, 'on_project_activity', None)) and db.execute(
                 "SELECT webos_files.preview_available('accounting')").fetchone()[0]
-            return {'rentPosting': rent_posting,
+            vendor_posting = rent_posting and db.execute(
+                "SELECT to_regprocedure('webos_property.configure_postings(text,uuid,text[],text,text,text[],text,text,jsonb,text)') IS NOT NULL").fetchone()[0]
+            return {'rentPosting': rent_posting, 'vendorPosting': vendor_posting,
                     'businesses': [{'id': str(key), 'name': name, 'role': role} for key, name, role in businesses],
                     'assignments': [{'business': str(team), 'name': name, 'project': str(project), 'file': filename,
                                      'book': book, 'job': job}
                                     for team, name, project, filename, book, job in assignments]}
         team = uuid(request['business'])
-        if op in ('rent-route','rent-status'):
+        if op in ('rent-route','rent-status','vendor-route','vendor-status'):
             if not getattr(store, 'on_project_activity', None):
                 raise Denied('Rent posting unavailable')
             source = list(parts(request['path']))
-            if op == 'rent-status':
-                rows = db.execute('SELECT * FROM webos_accounting.route_status(%s,%s)',(team,source)).fetchall()
+            family = op.split('-',1)[0]
+            if op.endswith('-status'):
+                if family == 'vendor':
+                    rows = db.execute("SELECT * FROM webos_accounting.posting_status(%s,%s,'vendor')",(team,source)).fetchall()
+                else:
+                    rows = db.execute('SELECT * FROM webos_accounting.route_status(%s,%s)',(team,source)).fetchall()
                 return {'routes': [dict(book=b,destinationBook=d,posted=p,pending=n,issue=i) for b,d,p,n,i in rows]}
             mapping = request['accounts']
             if not isinstance(mapping,dict) or not 1 <= len(mapping) <= 1000 or any(
@@ -65,9 +73,13 @@ def dispatch(store, principal, request):
             target_book = request['destinationBook']
             if target_book != '@primary':
                 target_book = identifier(target_book)
-            route, = db.execute('SELECT webos_property.route_rent(%s,%s,%s,%s,%s,%s,%s,%s,%s)', (
+            args = (
                 team,source,request['revision'],source_book,list(parts(request['destination'])),
-                request['destinationRevision'],target_book,json.dumps(mapping),domain)).fetchone()
+                request['destinationRevision'],target_book,json.dumps(mapping),domain)
+            if family == 'vendor':
+                route, = db.execute("SELECT webos_property.configure_postings('vendor',%s,%s,%s,%s,%s,%s,%s,%s,%s)",args).fetchone()
+            else:
+                route, = db.execute('SELECT webos_property.route_rent(%s,%s,%s,%s,%s,%s,%s,%s,%s)',args).fetchone()
             return {'route':str(route)}
         if op == 'business-create':
             name = request['name']

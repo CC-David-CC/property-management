@@ -12,8 +12,8 @@ import uuid
 import psycopg
 
 
-def rehearse(database, opening, oracle):
-    if not re.fullmatch(r'webos_qa_rent_accounting_[0-9]{2}', database):
+def rehearse(database, opening, oracle, *, vendors=False):
+    if not re.fullmatch(r'webos_qa_(rent_accounting|vendor_books)_[0-9]{2}', database):
         raise ValueError('Expected a private rent posting rehearsal database')
     db = psycopg.connect(dbname=database, autocommit=True)
     sql = db.execute
@@ -94,6 +94,11 @@ def rehearse(database, opening, oracle):
         dst=save(target,desired)
         route=route_for(source,src,dst)
         assert read_target()[1]==desired
+    if vendors:
+        vendor_checks(db, actor, session, outsider, team, label, rows, src, dst, source, target,
+                      revision, save, read_target, refused, chart, check)
+        db.close()
+        return
     count=lambda table: first('SELECT count(*) FROM webos_accounting.'+table+' e JOIN webos_accounting.route r USING(route) WHERE r.business=%s',(team,))
     assert count('event')==0
     with actor(session,rollback=True):
@@ -227,3 +232,137 @@ def rehearse(database, opening, oracle):
         'sourceRepeats':oracle['repeatedObservations'],'juneBilledCents':1080000,'juneReceivedCents':1040000,'juneDueCents':40000,
         'destinationFile':str(info[0]),'destinationEdition':info[1],'checks':check},indent=2))
     db.close()
+
+def vendor_checks(db, actor, session, outsider, team, label, rows, src, dst, source, target,
+                  revision, save, read_target, refused, chart, checks):
+    sql=db.execute
+    def first(stmt,args=()):
+        return sql(stmt,args).fetchone()[0]
+    accounts={'acc-ap':chart['Accounts Payable'],'acc-operating':chart['Checking'],'acc-repairs':chart['Repairs and Maintenance']}
+    def configure(mapping,source_rev=src,dest_rev=dst):
+        return first("SELECT webos_property.configure_postings('vendor',%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                     (team,[source],revision(source_rev),'main',[target],revision(dest_rev),'vale',json.dumps(mapping),'QA statement'))
+    def deliver(event):
+        return first('SELECT webos_accounting.deliver(%s,%s)',(team,event))
+    def event_for(kind):
+        return first("SELECT event FROM webos_accounting.event WHERE route=%s AND kind=%s",(route,kind))
+    def transactions(doc):
+        return [tx for key,entries in doc['collections'].items() if key.startswith('tx.') for tx in entries]
+    with actor(outsider):
+        refused('outside business cannot enable vendor payments','42501',lambda:configure(accounts))
+    with actor(session):
+        refused('accounts payable must map to a payable account','22023',lambda:configure(dict(accounts,**{'acc-ap':chart['Sales']})))
+        refused('payment bank must map to a bank','22023',lambda:configure(dict(accounts,**{'acc-operating':chart['Repairs and Maintenance']})))
+        route=configure(accounts)
+        assert configure(accounts)==route
+        refused('runtime cannot read private dependencies','42501',lambda:sql('TABLE webos_accounting.prerequisite'))
+    assert first('SELECT count(*) FROM webos_accounting.route WHERE business=%s',(team,))==2
+    for _,ordinal,body in rows[1:]:
+        with actor(session):
+            if ordinal==8:
+                with db.transaction(force_rollback=True):
+                    save(source,bytes(body),src)
+                assert sql("SELECT posted,pending FROM webos_accounting.posting_status(%s,%s,'vendor')",(team,[source])).fetchall()==[(0,0)]
+            src=save(source,bytes(body),src)
+    bill,payment=event_for('bill'),event_for('bill-payment')
+    assert sql("SELECT e.ordinal,e.kind FROM webos_accounting.event e WHERE e.route=%s ORDER BY ordinal",(route,)).fetchall()==[(8,'bill'),(12,'bill-payment')]
+    assert sql("SELECT required FROM webos_accounting.prerequisite WHERE event=%s",(payment,)).fetchall()==[(bill,)]
+    with actor(session):
+        refused('payment cannot arrive before its billed expense','WF409',lambda:deliver(payment))
+        assert read_target()[0][1]==dst[1]
+        receipt=deliver(bill)
+        assert deliver(bill)==receipt
+        assert deliver(payment)!=receipt
+        for _ in range(35):
+            if first('SELECT webos_accounting.advance()') is None: break
+        latest,doc=read_target()
+        assert latest[1]==29
+        rent=sql("SELECT posted,pending FROM webos_accounting.route_status(%s,%s)",(team,[source])).fetchall()
+        vendor=sql("SELECT posted,pending FROM webos_accounting.posting_status(%s,%s,'vendor')",(team,[source])).fetchall()
+        assert rent==[(26,0)] and vendor==[(2,0)]
+    journals=doc['books'][0]['document']['backup']['collections']['txns']
+    def values(asof):
+        by_id={v:k for k,v in chart.items()}
+        totals=Counter()
+        for tx in journals:
+            if tx['date']<=asof:
+                for line in tx['lines']:
+                    totals[by_id[line['accountId']]]+=line['debit']-line['credit']
+        return totals
+    assert values('2027-06-07')['Accounts Payable']==-18000
+    assert values('2027-06-11')['Accounts Payable']==0
+    assert values('2027-06-30')==Counter({'Checking':1022000,'Accounts Receivable':40000,'Sales':-1080000,
+                                         'Repairs and Maintenance':18000,'Accounts Payable':0})
+    checks.extend(['32 signed source editions produce 26 rent journals and two vendor journals',
+                   'June income, expense, outstanding rent, checking and payable match independent slips'])
+    final=json.loads(bytes(rows[-1][2]))
+    settled=next(t for t in transactions(final) if t['kind']=='bill-payment')
+    billed=next(t for t in transactions(final) if t['kind']=='bill')
+    with actor(session):
+        underpaid=deepcopy(final)
+        pay=next(t for t in transactions(underpaid) if t['id']==settled['id'])
+        for line in pay['lines']: line['amount']+=1 if line['amount']<0 else -1
+        pay['allocations'][0]['amount']-=1
+        refused('posted settlement cannot silently lose a cent','WF409',lambda:save(source,underpaid,src))
+        settled.update(voided=True,voidedAt='2027-07-03T12:00:00.000Z')
+        billed.update(voided=True,voidedAt='2027-07-03T12:00:00.000Z')
+        src=save(source,final,src)
+    reverse_bill=first('SELECT event FROM webos_accounting.event WHERE reverses=%s',(bill,))
+    reverse_payment=first('SELECT event FROM webos_accounting.event WHERE reverses=%s',(payment,))
+    assert first('SELECT required FROM webos_accounting.prerequisite WHERE event=%s',(reverse_bill,))==reverse_payment
+    with actor(session):
+        refused('bill void waits for settlement void','WF409',lambda:deliver(reverse_bill))
+        deliver(reverse_payment);deliver(reverse_bill)
+        info,after=read_target()
+        journals=after['books'][0]['document']['backup']['collections']['txns']
+        assert values('2027-07-03')['Checking']==1040000 and values('2027-07-03')['Repairs and Maintenance']==0
+        assert values('2027-07-03')['Accounts Payable']==0
+        old=save(source,bytes(rows[0][2]),src)
+        src=save(source,bytes(rows[-1][2]),old)
+        assert info[1]==31 and read_target()[0][1]==31
+        save(label+' unbound.propertymgmt',bytes(rows[-1][2]))
+    assert first('SELECT count(*) FROM webos_accounting.event WHERE route=%s',(route,))==4
+    checks.append('dated reversals compensate the two postings, and historical restore or copy emits no extra journals')
+    multi=json.loads(bytes(rows[-1][2]))
+    july=next(k for k in multi['collections'] if k=='tx.2027-07')
+    new_bills=[]
+    for house,amount in [('02',5000),('05',3000)]:
+        bill_copy=deepcopy(billed)
+        bill_copy.update(id='test-bill-'+house,date='2027-07-04',dueDate='2027-07-15',ref='JUL-'+house,
+                         voided=False,voidedAt=None,workOrderId=None,propertyId='house-'+house)
+        for line in bill_copy['lines']:
+            line.update(propertyId='house-'+house,unitId='unit-'+house,amount=amount if line['amount']>0 else -amount)
+        multi['collections'][july].append(bill_copy)
+        new_bills.append(bill_copy)
+    pay=deepcopy(settled)
+    pay.update(id='test-multi-settlement',date='2027-07-05',ref='JUL-CHK',voided=False,voidedAt=None,allocations=[],lines=[])
+    for bill_copy in new_bills:
+        amount=bill_copy['lines'][0]['amount']
+        pay['allocations'].append({'billId':bill_copy['id'],'amount':amount})
+        for original_line in settled['lines']:
+            line=deepcopy(original_line)
+            line.update(propertyId=bill_copy['lines'][0]['propertyId'],unitId=bill_copy['lines'][0]['unitId'],
+                        amount=amount if line['accountId']=='acc-ap' else -amount)
+            if line['accountId']=='acc-ap':line['billId']=bill_copy['id']
+            pay['lines'].append(line)
+    multi['collections'][july].insert(0,pay)
+    with actor(session):
+        pay['date']='2027-07-03'
+        refused('a settlement dated before its bills rolls back the source save','22023',lambda:save(source,multi,src))
+        pay['date']='2027-07-05'
+        src=save(source,multi,src)
+    details=dict(sql('SELECT source_key,event FROM webos_accounting.event WHERE route=%s AND source_key LIKE %s',(route,'test-%')).fetchall())
+    assert len(details)==3
+    multi_event=details[pay['id']]
+    with actor(session):
+        deliver(details[new_bills[0]['id']])
+        refused('one of two accepted bills cannot release the entire settlement','WF409',lambda:deliver(multi_event))
+        deliver(details[new_bills[1]['id']]);deliver(multi_event)
+        _,doc=read_target()
+        entry=next(t for t in doc['books'][0]['document']['backup']['collections']['txns'] if t['id']=='webos-'+str(multi_event))
+        assert [(line['debit'],line['credit']) for line in entry['lines']]==[(5000,0),(0,5000),(3000,0),(0,3000)]
+        assert all(new_bills[i]['id'] in entry['lines'][2*i]['description'] for i in range(2))
+    checks.append('one settlement preserves ordered allocations on two separate bills and two distinct houses')
+    print(json.dumps({'database':db.info.dbname,'team':str(team),'sourceEditions':32,'JuneCheckingCents':1022000,
+                      'JunePayableCents':0,'JuneRepairsCents':18000,'rentEvents':26,'vendorEvents':2,
+                      'reversals':2,'checks':checks},indent=2))

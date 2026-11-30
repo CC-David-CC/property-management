@@ -70,7 +70,7 @@ export async function installTeamMaintenance(studio, context, signal) {
     }
 
     async function list() {
-      const {businesses,assignments,rentPosting} = await request('work-list');
+      const {businesses,assignments,rentPosting,vendorPosting} = await request('work-list');
       body.replaceChildren();
       const name = element('input');
       name.maxLength = 120;
@@ -96,8 +96,12 @@ export async function installTeamMaintenance(studio, context, signal) {
         const binding = studio.inspect();
         if (binding.path && binding.acceptedRevision && !binding.dirty) {
           if (rentPosting) {
-            body.append(element('h3','Accounting'),button('Configure rent postings',() => configureRent(binding,team.value)),
-              button('Rent posting status',() => postingStatus(binding,team.value)));
+            body.append(element('h3','Accounting'),button('Configure rent postings',() => configurePostings(binding,team.value,'rent')),
+              button('Rent posting status',() => postingStatus(binding,team.value,'rent')));
+          }
+          if (vendorPosting) {
+            body.append(button('Configure vendor postings',() => configurePostings(binding,team.value,'vendor')),
+              button('Vendor posting status',() => postingStatus(binding,team.value,'vendor')));
           }
           body.append(button('Assign from saved project',() => choose(binding,team.value,worker.value.trim())));
         }
@@ -117,23 +121,24 @@ export async function installTeamMaintenance(studio, context, signal) {
       }
     }
 
-    async function postingStatus(binding,business) {
+    async function postingStatus(binding,business,family) {
       checkBinding(binding);
-      const {routes} = await request('rent-status',{business,path:binding.path});
-      body.replaceChildren(element('h3','Rent posting status'));
-      if (!routes.length) body.append(element('p','No rent posting route is configured for this file.'));
+      const {routes} = await request(family+'-status',{business,path:binding.path});
+      body.replaceChildren(element('h3',family==='rent'?'Rent posting status':'Vendor posting status'));
+      if (!routes.length) body.append(element('p','No '+family+' posting route is configured for this file.'));
       for (const row of routes) {
         body.append(element('p',row.book+' → '+row.destinationBook+' · '+row.posted+' posted · '+row.pending+' pending'));
         if (row.issue) body.append(element('p',row.issue));
       }
-      body.append(button('Refresh status',() => postingStatus(binding,business)),button('Back',list));
+      body.append(button('Refresh status',() => postingStatus(binding,business,family)),button('Back',list));
     }
 
-    async function configureRent(binding,business) {
+    async function configurePostings(binding,business,family) {
+      const vendor=family==='vendor';
       checkBinding(binding);
       const destination = element('input');
       destination.placeholder='Accounting.accountingbook';
-      body.replaceChildren(element('h3','Configure rent postings'),field('Accounting file in My files',destination),
+      body.replaceChildren(element('h3','Configure '+family+' postings'),field('Accounting file in My files',destination),
         button('Choose books and accounts',async () => {
           const path=destination.value.trim();
           if (!path.toLowerCase().endsWith('.accountingbook')) throw Error('Choose an Accounting file in My files.');
@@ -169,17 +174,17 @@ export async function installTeamMaintenance(studio, context, signal) {
             }
           }
           sourceBook.onchange=targetBook.onchange=accountsForBooks;
-          body.replaceChildren(element('h3','Rent posting accounts'),field('Property book',sourceBook),field('Accounting book',targetBook),
-            element('p','Map the accounts used for rent charges and receipts. Posting begins with the next saved transaction.'),
-            accounts,field('Shared bank reference domain (optional)',domain),button('Start rent posting',async () => {
+          body.replaceChildren(element('h3',vendor?'Vendor posting accounts':'Rent posting accounts'),field('Property book',sourceBook),field('Accounting book',targetBook),
+            element('p',vendor?'Map accounts payable, the payment bank and the accounts used for bill items. New bills and payments post after setup. Confirm the destination already includes any opening payables.':'Map the accounts used for rent charges and receipts. Posting begins with the next saved transaction.'),
+            accounts,field('Shared bank reference domain (optional)',domain),button('Start '+family+' posting',async () => {
               checkBinding(binding);
               const mapping=Object.fromEntries([...accounts.querySelectorAll('select')].filter(sel => sel.value)
                 .map(sel => [sel.dataset.sourceAccount,sel.value]));
               if (!Object.keys(mapping).length) throw Error('Map the rental accounts used for posting.');
-              await request('rent-route',{business,path:binding.path,revision:binding.acceptedRevision,book:rentalBooks[Number(sourceBook.value)].id,
+              await request(family+'-route',{business,path:binding.path,revision:binding.acceptedRevision,book:rentalBooks[Number(sourceBook.value)].id,
                 destination:path,destinationRevision:target.acceptedRevision,destinationBook:ledgerBooks[Number(targetBook.value)].profile?.id ?? '@primary',
                 accounts:mapping,referenceDomain:domain.value.trim() || null});
-              await postingStatus(binding,business);
+              await postingStatus(binding,business,family);
             }),button('Back',list));
           accountsForBooks();
         }),button('Back',list));

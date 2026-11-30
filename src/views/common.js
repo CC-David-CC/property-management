@@ -9,7 +9,7 @@ import { field, textInput, textarea, select, tabs, combobox, statusPill } from '
 import { openDialog, confirmDialog } from '../ui/dialog.js';
 import { toast } from '../ui/toast.js';
 import { setQuery, currentRoute } from '../ui/router.js';
-import { formatMoney } from '../core/money.js';
+import { centsToInput, formatMoney } from '../core/money.js';
 import { formatDate } from '../core/dates.js';
 import { displayName, formatAddress, matches, personName, initials } from '../core/format.js';
 import { accountLabel, groupAccounts, bankAccounts } from '../core/accounts.js';
@@ -419,7 +419,7 @@ export function exportCSV(filename, columns, rows) {
 }
 
 /** Cents as a plain number string for CSV ("1234.50", "-12.00"). */
-export const csvMoney = (c) => ((c || 0) / 100).toFixed(2);
+export const csvMoney = (c) => Number.isSafeInteger(c) ? centsToInput(c) : ((c || 0) / 100).toFixed(2);
 
 /** Occupancy status of a unit today: occupied, vacant, or listed. */
 export function unitStatus(unit) {

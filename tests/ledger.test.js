@@ -108,6 +108,30 @@ describe('ledger index', () => {
 });
 
 describe('bill payments across properties', () => {
+  it('keeps tiny instalments within each location balance and clears every last cent', () => {
+    for (const amounts of [[1, 1, 1, 1], [1, 1, 1, 1, 1], [2, 9, 1, 11, 3]]) {
+      const bill = buildBill({ id: 'shared', vendorId: 'supplier', date: '2027-02-01',
+        items: amounts.map((amount, index) => ({ accountId: ACC.repairs, propertyId: 'site-' + index, amount })) });
+      const total = amounts.reduce((sum, value) => sum + value, 0);
+      const pay = (amount, previous = []) => buildBillPayment({ vendorId: 'supplier', date: '2027-02-03',
+        bills: { shared: bill }, allocations: [{ billId: 'shared', amount }], previous });
+      for (let amount = 1; amount < total; amount++) {
+        const first = pay(amount);
+        const last = pay(total - amount, [first]);
+        const sums = amounts.map(() => 0);
+        for (const tx of [first, last]) {
+          expect(isBalanced(tx)).toBe(true);
+          for (const line of tx.lines.filter(line => line.accountId === ACC.ap)) {
+            expect(line.amount).toBeGreaterThan(0);
+            sums[Number(line.propertyId.slice(5))] += line.amount;
+          }
+        }
+        expect(sums).toEqual(amounts);
+      }
+      expect(() => pay(total + 1)).toThrow(/larger/);
+    }
+  });
+
   it('part payments leave nothing owed on any property once the bill is paid', () => {
     const bill = buildBill({ id: 'B1', vendorId: 'V1', date: '2026-10-01', items: [{ accountId: ACC.repairs, amount: 33333, propertyId: 'P1' }, { accountId: ACC.repairs, amount: 33333, propertyId: 'P2' }, { accountId: ACC.repairs, amount: 33334, propertyId: 'P3' }] });
     const bills = new Map([['B1', bill]]);

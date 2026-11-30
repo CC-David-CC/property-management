@@ -40,6 +40,16 @@ describe('parseMoney', () => {
 });
 
 describe('formatMoney', () => {
+  it('preserves adjacent cents up to the project format limit', () => {
+    for (const [amount, text] of [[Number.MAX_SAFE_INTEGER, '90071992547409.91'],
+      [Number.MAX_SAFE_INTEGER - 1, '90071992547409.90'], [-Number.MAX_SAFE_INTEGER, '-90071992547409.91']]) {
+      expect(centsToInput(amount)).toBe(text);
+      expect(parseMoney(text)).toBe(amount);
+      expect(formatMoney(amount, 'USD', 'en-US').replace(/[$,]/g, '')).toBe(text);
+    }
+    expect(parseMoney('90071992547409.92')).toBeNull();
+    expect(parseMoney(1e30)).toBeNull();
+  });
   it('keeps working when settings hold a currency code that does not exist', () => {
     setMoneyDefaults({ currency: 'XX' });
     expect(formatMoney(12345)).toMatch(/123\.45/);

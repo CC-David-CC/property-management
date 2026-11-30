@@ -136,7 +136,9 @@ export function render(ctx) {
       const months = values.get(accountId);
       const input = h('input.input.num.acct-cell', { type: 'text', inputmode: 'decimal', value: months[m] ? centsToInput(months[m]) : '', placeholder: '0', 'aria-label': label, autocomplete: 'off' });
       input.addEventListener('change', () => {
-        const c = parseMoney(input.value) ?? 0;
+        const c = input.value.trim() ? parseMoney(input.value) : 0;
+        input.setCustomValidity(c === null ? 'Enter an amount within the supported range.' : '');
+        if (c === null) { input.reportValidity(); return; }
         input.value = c ? centsToInput(c) : '';
         months[m] = c;
         saveLine(accountId, (arr) => ((arr[m] = c), arr));

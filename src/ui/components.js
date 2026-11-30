@@ -146,7 +146,10 @@ export function moneyInput({ name, cents = 0, placeholder = '0.00', cls = '', ..
   });
   Object.defineProperty(input, 'cents', {
     get: () => parseMoney(input.value) ?? 0,
-    set: (v) => (input.value = v ? centsToInput(v) : ''),
+    set: (v) => { input.value = v ? centsToInput(v) : ''; input.setCustomValidity(''); },
+  });
+  input.addEventListener('input', () => {
+    input.setCustomValidity(input.value.trim() && parseMoney(input.value) === null ? 'Enter an amount within the supported range.' : '');
   });
   input.addEventListener('blur', () => {
     const c = parseMoney(input.value);

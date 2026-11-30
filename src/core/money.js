@@ -43,7 +43,8 @@ export function formatMoney(cents, currency = defaults.currency, locale = defaul
   const value = Number.isFinite(cents) ? cents : 0;
   const opts = value % 100 !== 0 && currencyDigits.get(currency) < 2
     ? { minimumFractionDigits: 2, maximumFractionDigits: 2 } : {};
-  return formatter(currency, locale, opts).format(value / 100);
+  const amount = Number.isSafeInteger(value) ? centsToInput(value) : value / 100;
+  return formatter(currency, locale, opts).format(amount);
 }
 
 /** Compact form for charts and stat tiles: 1234500 -> "$12.3K". */
@@ -61,7 +62,9 @@ export function parseMoney(input) {
   if (typeof input === 'number') {
     if (!Number.isFinite(input)) return null;
     // Through the decimal string, so 1.005 is 1.005 and not 1.00499999.
-    return /e/i.test(String(input)) ? Math.round(input * 100) : parseMoney(String(input));
+    if (!/e/i.test(String(input))) return parseMoney(String(input));
+    const cents = Math.round(input * 100);
+    return Number.isSafeInteger(cents) ? cents : null;
   }
   if (typeof input !== 'string') return null;
   const text = input.trim();
@@ -82,7 +85,7 @@ export function parseMoney(input) {
   const whole = (at >= 0 ? body.slice(0, at) : body).replace(/\D/g, '');
   const frac = at >= 0 ? body.slice(at + 1).replace(/\D/g, '') : '';
   const cents = Number(whole || '0') * 100 + Number((frac + '00').slice(0, 2)) + (Number(frac[2] ?? 0) >= 5 ? 1 : 0);
-  if (!Number.isFinite(cents)) return null;
+  if (!Number.isSafeInteger(cents)) return null;
   return negative ? -cents : cents;
 }
 
@@ -91,7 +94,8 @@ export function centsToInput(cents) {
   if (!Number.isFinite(cents)) return '';
   const sign = cents < 0 ? '-' : '';
   const abs = Math.abs(cents);
-  return `${sign}${Math.floor(abs / 100)}.${String(abs % 100).padStart(2, '0')}`;
+  const remainder = abs % 100;
+  return `${sign}${(abs - remainder) / 100}.${String(remainder).padStart(2, '0')}`;
 }
 
 /** Round half away from zero to whole cents. */

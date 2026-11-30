@@ -194,20 +194,21 @@ export function buildBillPayment({ vendorId, date, bankAccountId = ACC.operating
       for (const l of p.lines || []) if (l.accountId === ACC.ap && l.billId === a.billId && open.has(key(l))) open.get(key(l)).owed -= l.amount;
     }
     const parts = [...open.values()].filter((o) => o.owed > 0);
-    const owed = parts.reduce((s, o) => s + o.owed, 0);
-    // Spread in proportion to what is owed, with the rounding remainder on
-    // the last part so it adds up exactly; paying it all clears each part.
-    let left = a.amount;
-    parts.forEach((o, i) => {
-      const share = i === parts.length - 1 ? left : a.amount >= owed ? o.owed : Math.round((a.amount * o.owed) / owed);
-      left -= share;
-      if (!share) return;
+    const owed = parts.reduce((total, part) => total + BigInt(part.owed), 0n);
+    const payment = BigInt(a.amount);
+    if (payment > owed) throw new Error('A payment is larger than what is owed on its bill.');
+    // Round the cumulative entitlement. Its last value is exactly the payment,
+    // and its increase at each location is between zero and that location's debt.
+    let cumulativeOwed = 0n;
+    let allocated = 0n;
+    for (const o of parts) {
+      cumulativeOwed += BigInt(o.owed);
+      const through = (2n * payment * cumulativeOwed + owed) / (2n * owed);
+      const share = Number(through - allocated);
+      allocated = through;
+      if (!share) continue;
       lines.push({ accountId: ACC.ap, amount: share, propertyId: o.propertyId, unitId: o.unitId, vendorId, billId: a.billId });
       lines.push({ accountId: bankAccountId, amount: -share, propertyId: o.propertyId, unitId: o.unitId, vendorId });
-    });
-    if (!parts.length) {
-      lines.push({ accountId: ACC.ap, amount: a.amount, propertyId: null, vendorId, billId: a.billId });
-      lines.push({ accountId: bankAccountId, amount: -a.amount, propertyId: null, vendorId });
     }
   }
   return { ...base('bill-payment', { id, date, memo, ref }), vendorId, bankAccountId, method, allocations: allocs, lines };

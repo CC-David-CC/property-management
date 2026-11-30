@@ -1,0 +1,6 @@
+BEGIN;
+GRANT USAGE ON SCHEMA webos_property TO :"files_role";
+GRANT EXECUTE ON FUNCTION webos_property.assign_work(uuid,text[],text,text,text,text),
+    webos_property.list_assignments(),webos_property.open_work(uuid,uuid,text,text),
+    webos_property.complete_work(uuid,uuid,text,text,text,date) TO :"files_role";
+COMMIT;

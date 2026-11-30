@@ -10,6 +10,7 @@ export default defineConfig({
     name:'property-management-hosted-assets',
     generateBundle() {
       const add = name => this.emitFile({type:'asset',fileName:name,source:readFileSync(join('public',name))});
+      this.emitFile({type:'asset',fileName:'team-maintenance.mjs',source:readFileSync('webos/team-maintenance.js')});
       for (const name of ['manifest.json','favicon.ico']) add(name);
       for (const folder of ['icons','legal']) for (const name of readdirSync(join('public',folder))) add(folder+'/'+name);
     },

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseMoney, centsToInput, formatMoney, formatMoneyShort, setMoneyDefaults } from '../src/core/money.js';
+import { parsePaymentAmount, parseMoney, centsToInput, formatMoney, formatMoneyShort, setMoneyDefaults } from '../src/core/money.js';
 
 describe('parseMoney', () => {
   it('reads the usual ways of typing an amount', () => {
@@ -58,5 +58,22 @@ describe('formatMoney', () => {
     setMoneyDefaults({ currency: 'EUR' });
     expect(formatMoney(100, undefined, 'en-US')).toBe('€1.00');
     setMoneyDefaults({ currency: 'USD' });
+  });
+});
+
+
+describe('exact amounts in Pay bills', () => {
+  it('accepts ordinary numeric input and rejects fractional or malformed settlement instructions', () => {
+    for (const text of ['0.005','0,005','0.0101','12oops3','1e2','1..2','-1','NaN','1,2.3']) {
+      expect(parsePaymentAmount(text, 'GBP'), text).toBeNull();
+    }
+    for (const text of ['1,234.50','1.234,50','1234,50','£1234.5000'])
+      expect(parsePaymentAmount(text, 'GBP')).toBe(123450);
+    expect(parsePaymentAmount('0.01', 'GBP')).toBe(1);
+    expect(parsePaymentAmount('90071992547409.91', 'GBP')).toBe(Number.MAX_SAFE_INTEGER);
+    expect(parsePaymentAmount('90071992547409.92', 'GBP')).toBeNull();
+    expect(parsePaymentAmount('1.00', 'JPY')).toBe(100);
+    expect(parsePaymentAmount('0.50', 'JPY')).toBeNull();
+    expect(formatMoney(18014398509481982n, 'GBP', 'en-GB')).toBe('£180,143,985,094,819.82');
   });
 });

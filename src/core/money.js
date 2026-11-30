@@ -11,6 +11,29 @@ const currencyDigits = new Map(Intl.supportedValuesOf('currency').map(currency =
 ]));
 export const BOOK_CURRENCIES = [...currencyDigits].filter(([, digits]) => digits <= 2).map(([currency]) => currency);
 
+// ISO 4217 List One, 2026-09-17. Project files count hundredths even for yen.
+const wholeCurrencies = new Set('BIF CLP DJF GNF ISK JPY KMF KRW PYG RWF UGX UYI VND VUV XAF XOF XPF'.split(' '));
+
+export const paymentIncrement = (currency) => wholeCurrencies.has(currency) ? 100 : 1;
+
+/** Read a positive settlement amount without rounding or discarding arbitrary characters. */
+export function parsePaymentAmount(input, currency) {
+  let value = String(input).trim();
+  // The amount field is labeled in the book's currency. Accept that symbol, if supplied.
+  const symbol = formatter(currency, 'en').formatToParts(0).find(part => part.type === 'currency')?.value;
+  if (symbol && value.startsWith(symbol)) value = value.slice(symbol.length).trimStart();
+  let digits = value;
+  if (/^[1-9]\d{0,2}(,\d{3})+(\.\d+)?$/.test(value)) digits = value.replaceAll(',', '');
+  else if (/^[1-9]\d{0,2}(\.\d{3})+,\d+$/.test(value)) digits = value.replaceAll('.', '').replace(',', '.');
+  else if (/^\d+,\d+$/.test(value)) digits = value.replace(',', '.');
+  if (!/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(digits)) return null;
+  const [whole, fraction = ''] = digits.split('.');
+  const places = paymentIncrement(currency) === 100 ? 0 : 2;
+  if (/[1-9]/.test(fraction.slice(places))) return null;
+  const minor = Number((whole || '0') + (fraction + '00').slice(0, 2));
+  return Number.isSafeInteger(minor) ? minor : null;
+}
+
 /** Whether Intl knows the currency code (a bad one would throw on every amount). */
 export function isCurrency(code) {
   try {
@@ -40,10 +63,12 @@ export function setMoneyDefaults({ currency, locale } = {}) {
 
 /** 12345 -> "$123.45" */
 export function formatMoney(cents, currency = defaults.currency, locale = defaults.locale) {
-  const value = Number.isFinite(cents) ? cents : 0;
-  const opts = value % 100 !== 0 && currencyDigits.get(currency) < 2
+  const exact = typeof cents === 'bigint';
+  const value = exact || Number.isFinite(cents) ? cents : 0;
+  const hasFraction = exact ? value % 100n !== 0n : value % 100 !== 0;
+  const opts = hasFraction && currencyDigits.get(currency) < 2
     ? { minimumFractionDigits: 2, maximumFractionDigits: 2 } : {};
-  const amount = Number.isSafeInteger(value) ? centsToInput(value) : value / 100;
+  const amount = exact || Number.isSafeInteger(value) ? centsToInput(value) : value / 100;
   return formatter(currency, locale, opts).format(amount);
 }
 
@@ -91,6 +116,10 @@ export function parseMoney(input) {
 
 /** Cents to a plain editable string: 12345 -> "123.45". */
 export function centsToInput(cents) {
+  if (typeof cents === 'bigint') {
+    const abs = cents < 0n ? -cents : cents;
+    return `${cents < 0n ? '-' : ''}${abs / 100n}.${String(abs % 100n).padStart(2, '0')}`;
+  }
   if (!Number.isFinite(cents)) return '';
   const sign = cents < 0 ? '-' : '';
   const abs = Math.abs(cents);

@@ -67,6 +67,21 @@ def verify(database, opening):
         movements.append(payment('next','wiring',[('lighting',[('north-yard',4200)]),('safety',[
             ('north-yard',10000),('south-yard',10001),('west-yard',10000),('east-yard',10001)])]))
         login(owner)
+        with db.transaction(force_rollback=True):
+            yen=copy.deepcopy(opening)
+            yen['settings']['currency']='JPY'
+            for bill in yen['collections']['tx.2027-03']:
+                for line in bill['lines']:
+                    line['amount']=(abs(line['amount'])//100)*100*(1 if line['amount']>=0 else -1)
+            accepted=save(yen)
+            invalid=copy.deepcopy(yen)
+            invalid['collections']['tx.2027-03'].append(payment('fraction','wiring',[('safety',[('north-yard',50),('south-yard',50)])]))
+            refuse('one yen split into two fractional-yen payable lines is rejected', '22023',lambda:save(invalid,accepted))
+            assert json.loads(read(accepted))==yen
+            yen['collections']['tx.2027-03'].append(payment('whole','wiring',[('safety',[('north-yard',100)])]))
+            next_row=save(yen,accepted)
+            assert next_row[1]==accepted[1]+1 and json.loads(read(next_row))==yen
+            checks.append('whole-yen posting accepted and reopened after failed allocation without a skipped revision')
         saved=save(doc)
         assert json.loads(read(saved))==doc
         checks.append('two bills settled in two ordered payments over four locations; independent third-party bill stays open')

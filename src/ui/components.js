@@ -3,7 +3,7 @@ import { h, uniqueId, debounce } from './dom.js';
 import { icon } from './icons.js';
 import { statusLabel, statusTone } from '../core/status.js';
 import { initials } from '../core/format.js';
-import { centsToInput, parseMoney } from '../core/money.js';
+import { centsToInput, parseMoney, parsePaymentAmount } from '../core/money.js';
 
 export function statusPill(status) {
   return h(`span.pill.${statusTone(status)}`, statusLabel(status));
@@ -135,7 +135,8 @@ export function select({ name, value, options, cls = '', ...rest }) {
 }
 
 /** Money input: shows dollars, `.cents` getter/setter on the node. */
-export function moneyInput({ name, cents = 0, placeholder = '0.00', cls = '', ...rest } = {}) {
+export function moneyInput({ name, cents = 0, placeholder = '0.00', cls = '', paymentCurrency, ...rest } = {}) {
+  const parse = paymentCurrency ? value => parsePaymentAmount(value, paymentCurrency) : parseMoney;
   const input = h(`input.input.num${cls ? '.' + cls : ''}`, {
     name,
     inputmode: 'decimal',
@@ -145,14 +146,15 @@ export function moneyInput({ name, cents = 0, placeholder = '0.00', cls = '', ..
     ...rest,
   });
   Object.defineProperty(input, 'cents', {
-    get: () => parseMoney(input.value) ?? 0,
+    get: () => parse(input.value) ?? 0,
     set: (v) => { input.value = v ? centsToInput(v) : ''; input.setCustomValidity(''); },
   });
   input.addEventListener('input', () => {
-    input.setCustomValidity(input.value.trim() && parseMoney(input.value) === null ? 'Enter an amount within the supported range.' : '');
+    const invalid = paymentCurrency ? `Enter an exact amount in ${paymentCurrency}.` : 'Enter an amount within the supported range.';
+    input.setCustomValidity(input.value.trim() && parse(input.value) === null ? invalid : '');
   });
   input.addEventListener('blur', () => {
-    const c = parseMoney(input.value);
+    const c = parse(input.value);
     if (c !== null) input.value = centsToInput(c);
   });
   return input;

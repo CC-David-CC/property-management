@@ -16,6 +16,7 @@
  * stores it. ledgerIndex() derives every balance the app shows in one pass
  * and is memoized on the store's revision counter.
  */
+import { paymentIncrement } from './money.js';
 import { ACC } from './accounts.js';
 import { newId } from './ids.js';
 
@@ -170,8 +171,9 @@ export function buildBill({ vendorId, date, dueDate, items, memo, ref, id, workO
 }
 
 /** Outstanding debt and proposed payment by property and unit, in bill-line order. */
-export function billPaymentShares(bill, amount, previous = [], replacingId) {
-  if (!Number.isSafeInteger(amount) || amount < 0) throw new Error('Enter a payment in whole minor units.');
+export function billPaymentShares(bill, amount, previous = [], replacingId, currency = 'USD') {
+  const step = paymentIncrement(currency);
+  if (!Number.isSafeInteger(amount) || amount < 0 || amount % step !== 0) throw new Error('Enter a payment in whole minor units.');
   const locations = new Map();
   const key = (line) => JSON.stringify([line.propertyId ?? null, line.unitId ?? null]);
   for (const line of bill?.lines || []) {
@@ -190,26 +192,28 @@ export function billPaymentShares(bill, amount, previous = [], replacingId) {
   }
   const open = [...locations.values()].filter((location) => location.owed > 0n);
   const total = open.reduce((balance, location) => balance + location.owed, 0n);
-  const payment = BigInt(amount);
-  if (payment > total) throw new Error('A payment is larger than what is owed on its bill.');
+  const increment = BigInt(step);
+  if (open.some(location => location.owed % increment !== 0n)) throw new Error(`A bill location has an amount below the unit of ${currency}.`);
+  const payment = BigInt(amount) / increment;
+  if (BigInt(amount) > total) throw new Error('A payment is larger than what is owed on its bill.');
   let cumulative = 0n;
   let allocated = 0n;
   return open.map(({ propertyId, unitId, owed }) => {
     cumulative += owed;
     const through = (2n * payment * cumulative + total) / (2n * total);
-    const share = Number(through - allocated);
+    const share = Number((through - allocated) * increment);
     allocated = through;
     return { propertyId, unitId, amount: share };
   });
 }
 
 /** Pay bills by crediting the bank and reducing the payable at each matching location. */
-export function buildBillPayment({ vendorId, date, bankAccountId = ACC.operating, method = 'check', ref, memo, allocations, bills, previous = [], id }) {
+export function buildBillPayment({ vendorId, date, bankAccountId = ACC.operating, method = 'check', ref, memo, allocations, bills, previous = [], id, currency = 'USD' }) {
   const lines = [];
   const allocs = allocations.filter((a) => a.amount !== 0).map(({ billId, amount }) => ({ billId, amount }));
   for (const a of allocs) {
     const bill = bills.get ? bills.get(a.billId) : bills[a.billId];
-    for (const share of billPaymentShares(bill, a.amount, previous, id)) {
+    for (const share of billPaymentShares(bill, a.amount, previous, id, currency)) {
       if (!share.amount) continue;
       const location = { propertyId: share.propertyId, unitId: share.unitId, vendorId };
       lines.push({ accountId: ACC.ap, amount: share.amount, ...location, billId: a.billId });

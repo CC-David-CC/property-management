@@ -675,6 +675,7 @@ export function billDialog({ billId = null, vendorId = null, propertyId = null, 
 export function payBillsDialog({ vendorId = null, billIds = null } = {}) {
   const today = app.today();
   const ledger = app.ledger();
+  const currency = app.settings().currency || 'USD';
   const all = store()
     .all('transactions')
     .filter((t) => t.kind === 'bill' && !t.voided && ledger.bill(t.id).balance > 0)
@@ -689,25 +690,42 @@ export function payBillsDialog({ vendorId = null, billIds = null } = {}) {
   const listWrap = h('div');
   const totalEl = h('strong.num');
   const state = new Map(); // billId -> { checked, input }
-  for (const b of all) state.set(b.id, { checked: billIds ? billIds.includes(b.id) : !!vendorId && b.vendorId === vendorId, input: moneyInput({ cents: ledger.bill(b.id).balance, 'aria-label': 'Amount to pay', cls: 'sm' }) });
+  for (const b of all) state.set(b.id, { checked: billIds ? billIds.includes(b.id) : !!vendorId && b.vendorId === vendorId, input: moneyInput({ paymentCurrency: currency, cents: ledger.bill(b.id).balance, 'aria-label': 'Amount to pay', cls: 'sm' }) });
   // Only the bills on screen are paid; ones a vendor filter hides stay
   // ticked for when they are shown again, but are not part of this payment.
   const visible = () => all.filter((b) => !vendorFilter.value || b.vendorId === vendorFilter.value);
   const preview = h('section.stack', { 'aria-label': 'Payment allocation' });
+  function draft() {
+    const allocations = [];
+    for (const bill of visible()) {
+      const { checked, input } = state.get(bill.id);
+      if (!checked) continue;
+      if (!input.validity.valid || input.cents <= 0 || input.cents > ledger.bill(bill.id).balance) {
+        throw new Error(`Enter a valid ${currency} payment within the outstanding balance for ${bill.ref || bill.id}.`);
+      }
+      const shares = billPaymentShares(bill, input.cents, ledger.bill(bill.id).payments, undefined, currency);
+      allocations.push({ billId: bill.id, amount: input.cents, shares });
+    }
+    return allocations;
+  }
   const recalc = () => {
-    const selected = visible().filter((bill) => state.get(bill.id).checked);
-    totalEl.textContent = money(selected.reduce((sum, bill) => sum + state.get(bill.id).input.cents, 0));
     preview.replaceChildren();
-    preview.hidden = selected.length === 0;
+    preview.hidden = false;
+    let allocations;
+    try {
+      allocations = draft();
+    } catch (error) {
+      totalEl.textContent = '—';
+      preview.append(h('p.notice.warning', error.message));
+      return;
+    }
+    totalEl.textContent = money(allocations.reduce((sum, row) => sum + BigInt(row.amount), 0n));
+    preview.hidden = allocations.length === 0;
     if (preview.hidden) return;
     const rows = [];
-    for (const bill of selected) {
-      const entry = state.get(bill.id).input;
-      if (!entry.validity.valid || entry.cents <= 0 || entry.cents > ledger.bill(bill.id).balance) {
-        preview.append(h('p.notice.warning', 'Enter a valid payment within the outstanding balance to see its allocation.'));
-        return;
-      }
-      for (const share of billPaymentShares(bill, entry.cents, ledger.bill(bill.id).payments)) {
+    for (const { billId, shares } of allocations) {
+      const bill = byId.get(billId);
+      for (const share of shares) {
         const property = lookup.property(share.propertyId)?.name || share.propertyId || 'No property assigned';
         const unit = lookup.unit(share.unitId)?.name || share.unitId;
         rows.push(h('tr', h('td', bill.ref || bill.memo || bill.id), h('td', [property, unit].filter(Boolean).join(' · ')), h('td.r.num', money(share.amount))));
@@ -744,7 +762,7 @@ export function payBillsDialog({ vendorId = null, billIds = null } = {}) {
                 recalc();
               });
               s.input.oninput = () => {
-                if (s.input.cents && !s.checked) {
+                if (s.input.value.trim() && !s.checked) {
                   s.checked = true;
                   box.checked = true;
                 }
@@ -775,22 +793,19 @@ export function payBillsDialog({ vendorId = null, billIds = null } = {}) {
     submitLabel: 'Record payments',
     body: () => h('div.stack', field('Show bills from', vendorFilter), listWrap, preview, h('div.tx-rows-total', h('span.grow', 'Total to pay'), totalEl), h('div.form-grid.three', field('Payment date', when, { required: true }), field('Pay from', bank), field('Method', method)), h('div.form-grid', field('Check or reference', ref, { hint: 'Numbers count up for each vendor paid' }), field('Memo', memo))),
     submit: ({ error }) => {
-      const selections = visible()
-        .map((b) => [b.id, state.get(b.id)])
-        .filter(([, s]) => s.checked)
-        .map(([billId, s]) => ({ billId, amount: s.input.cents }));
-      if (!selections.some((s) => s.amount > 0)) return error('Select at least one bill to pay.'), false;
-      for (const s of selections) if (s.amount > ledger.bill(s.billId).balance) return error('A payment is larger than what is owed on its bill.'), false;
+      const selections = draft();
+      if (!selections.length) return error('Select at least one bill to pay.'), false;
       const groups = groupByVendor(selections, byId);
-      const startNo = /^\d+$/.test(ref.value.trim()) ? Number(ref.value.trim()) : null;
-      const saved = [];
-      let i = 0;
-      for (const [vid, allocations] of groups) {
-        const r = startNo !== null ? String(startNo + i) : ref.value.trim();
-        i++;
-        saved.push(store().put('transactions', buildBillPayment({ vendorId: vid, date: when.value, bankAccountId: bank.value, method: method.value, ref: r, memo: memo.value, allocations, bills: byId, previous: [...new Set(allocations.flatMap((x) => ledger.bill(x.billId).payments))] })));
+      const firstRef = ref.value.trim();
+      let checkNumber = /^\d+$/.test(firstRef) ? BigInt(firstRef) : null;
+      const pending = [];
+      for (const [vendorId, allocations] of groups) {
+        const previous = [...new Set(allocations.flatMap(a => ledger.bill(a.billId).payments))];
+        pending.push(buildBillPayment({ vendorId, currency, date: when.value, bankAccountId: bank.value, method: method.value,
+          ref: checkNumber === null ? firstRef : String(checkNumber++), memo: memo.value, allocations, bills: byId, previous }));
       }
-      const total = saved.reduce((s, t) => s + t.allocations.reduce((a, x) => a + x.amount, 0), 0);
+      const saved = store().bulkPut('transactions', pending);
+      const total = selections.reduce((sum, row) => sum + BigInt(row.amount), 0n);
       toast(`Paid ${money(total)} to ${saved.length} ${saved.length === 1 ? 'vendor' : 'vendors'}`);
       return saved.length === 1 ? saved[0] : saved;
     },

@@ -207,6 +207,29 @@ describe('lease screens', () => {
       .toEqual([[properties[0].id, 1], [properties[2].id, 1]]);
   });
 
+  it('rejects a fractional penny alongside a valid payment to a different vendor without posting either', async () => {
+    const { buildBill } = await import('../src/core/ledger.js');
+    const { ACC } = await import('../src/core/accounts.js');
+    const bills = ctx.store.all('vendors').slice(0, 2).map((vendor, i) => ctx.store.put('transactions', buildBill({
+      vendorId: vendor.id, ref: `TEST-${i}`, date: TODAY, items: [{ accountId: ACC.repairs, amount: 100 }],
+    })));
+    const dialog = ctx.dialogs.payBillsDialog({ billIds: bills.map(b => b.id) });
+    await settle();
+    const form = openDialogEl();
+    const amount = form.querySelector('[aria-label^="Pay bill TEST-1"]').closest('tr').querySelector('[aria-label="Amount to pay"]');
+    for (const text of ['0.005', '12x3', '0', '']) {
+      setMoney(amount, text);
+      amount.dispatchEvent(new Event('blur'));
+      await submitDialog();
+      expect(openDialogEl()).toBe(form);
+      for (const b of bills) expect(ctx.app.ledger().bill(b.id).balance).toBe(100);
+    }
+    setMoney(amount, '0.01');
+    await submitDialog();expect(await dialog).toHaveLength(2);
+    expect(ctx.app.ledger().bill(bills[0].id).balance).toBe(0);
+    expect(ctx.app.ledger().bill(bills[1].id).balance).toBe(99);
+  });
+
   it('pays only the bills shown, not ones a vendor filter hides', async () => {
     const vendors = ctx.store.all('vendors');
     const [va, vb] = vendors;

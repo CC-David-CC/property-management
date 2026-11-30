@@ -207,3 +207,16 @@ describe('journal entries', () => {
     expect(tx.lines.map((l) => l.leaseId)).toEqual(['L1', 'L2']);
   });
 });
+
+
+it('applies one whole yen and clears the other property on the final payment', () => {
+  const bill = buildBill({ id: 'two-sites', vendorId: 'supplier', date: '2027-04-01',
+    items: ['east','west'].map(propertyId => ({ propertyId, accountId: ACC.repairs, amount: 100 })) });
+  const pay = (amount, previous = []) => buildBillPayment({ date: '2027-04-02', vendorId: 'supplier', currency: 'JPY',
+    bills: new Map([[bill.id, bill]]), allocations: [{ billId: bill.id, amount }], previous });
+  const first = pay(100);
+  expect(first.lines.filter(l => l.accountId === ACC.ap).map(l => [l.propertyId, l.amount])).toEqual([['east', 100]]);
+  const last = pay(100, [first]);
+  expect(last.lines.filter(l => l.accountId === ACC.ap).map(l => [l.propertyId, l.amount])).toEqual([['west', 100]]);
+  expect(() => pay(50)).toThrow(/whole minor units/);
+});

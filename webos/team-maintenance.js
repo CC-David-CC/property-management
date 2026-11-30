@@ -70,7 +70,7 @@ export async function installTeamMaintenance(studio, context, signal) {
     }
 
     async function list() {
-      const {businesses,assignments} = await request('work-list');
+      const {businesses,assignments,rentPosting} = await request('work-list');
       body.replaceChildren();
       const name = element('input');
       name.maxLength = 120;
@@ -95,6 +95,10 @@ export async function installTeamMaintenance(studio, context, signal) {
         body.append(button('Add worker',() => membership(true)), button('Remove worker',() => membership(false)));
         const binding = studio.inspect();
         if (binding.path && binding.acceptedRevision && !binding.dirty) {
+          if (rentPosting) {
+            body.append(element('h3','Accounting'),button('Configure rent postings',() => configureRent(binding,team.value)),
+              button('Rent posting status',() => postingStatus(binding,team.value)));
+          }
           body.append(button('Assign from saved project',() => choose(binding,team.value,worker.value.trim())));
         }
       }
@@ -111,6 +115,74 @@ export async function installTeamMaintenance(studio, context, signal) {
       if (visible.path !== binding.path || visible.acceptedRevision !== binding.acceptedRevision || visible.dirty) {
         throw Error('Reopen your saved project before assigning work.');
       }
+    }
+
+    async function postingStatus(binding,business) {
+      checkBinding(binding);
+      const {routes} = await request('rent-status',{business,path:binding.path});
+      body.replaceChildren(element('h3','Rent posting status'));
+      if (!routes.length) body.append(element('p','No rent posting route is configured for this file.'));
+      for (const row of routes) {
+        body.append(element('p',row.book+' → '+row.destinationBook+' · '+row.posted+' posted · '+row.pending+' pending'));
+        if (row.issue) body.append(element('p',row.issue));
+      }
+      body.append(button('Refresh status',() => postingStatus(binding,business)),button('Back',list));
+    }
+
+    async function configureRent(binding,business) {
+      checkBinding(binding);
+      const destination = element('input');
+      destination.placeholder='Accounting.accountingbook';
+      body.replaceChildren(element('h3','Configure rent postings'),field('Accounting file in My files',destination),
+        button('Choose books and accounts',async () => {
+          const path=destination.value.trim();
+          if (!path.toLowerCase().endsWith('.accountingbook')) throw Error('Choose an Accounting file in My files.');
+          const source=await context.files.read(binding.path);
+          const target=await context.files.read(path);
+          current();
+          checkBinding(binding);
+          if (source.acceptedRevision!==binding.acceptedRevision) throw Error('Reopen the latest saved Property project.');
+          const decode=file => JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(file.data));
+          const property=decode(source), accounting=decode(target);
+          if (accounting.app!=='accounting') throw Error('Choose an Accounting project.');
+          const rentalBooks=property.format==='property-management-portfolio' ? property.books : [{id:'main',name:'Main book',backup:property}];
+          const ledgerBooks=[{profile:accounting.location,document:accounting},...(accounting.books ?? [])];
+          const sourceBook=element('select'),targetBook=element('select'),accounts=element('section'),domain=element('input');
+          domain.maxLength=120;
+          rentalBooks.forEach((book,i) => sourceBook.add(new Option(book.name,String(i))));
+          ledgerBooks.forEach((book,i) => targetBook.add(new Option(book.profile?.name ?? 'Main book',String(i))));
+          function accountsForBooks() {
+            const rental=rentalBooks[Number(sourceBook.value)].backup;
+            const ledger=ledgerBooks[Number(targetBook.value)].document.backup;
+            accounts.replaceChildren();
+            if ((rental.settings.currency ?? 'USD')!==(ledger.settings.currency ?? 'USD')) {
+              accounts.append(element('p','Choose books with the same currency.'));
+              return;
+            }
+            const chart=ledger.collections.accounts.filter(a => a.active!==false);
+            for (const account of rental.collections.accounts.filter(a => a.active!==false)) {
+              const select=element('select');
+              select.dataset.sourceAccount=account.id;
+              select.add(new Option('Unmapped',''));
+              chart.forEach(a => select.add(new Option(a.name,a.id)));
+              accounts.append(field(account.name,select),element('br'));
+            }
+          }
+          sourceBook.onchange=targetBook.onchange=accountsForBooks;
+          body.replaceChildren(element('h3','Rent posting accounts'),field('Property book',sourceBook),field('Accounting book',targetBook),
+            element('p','Map the accounts used for rent charges and receipts. Posting begins with the next saved transaction.'),
+            accounts,field('Shared bank reference domain (optional)',domain),button('Start rent posting',async () => {
+              checkBinding(binding);
+              const mapping=Object.fromEntries([...accounts.querySelectorAll('select')].filter(sel => sel.value)
+                .map(sel => [sel.dataset.sourceAccount,sel.value]));
+              if (!Object.keys(mapping).length) throw Error('Map the rental accounts used for posting.');
+              await request('rent-route',{business,path:binding.path,revision:binding.acceptedRevision,book:rentalBooks[Number(sourceBook.value)].id,
+                destination:path,destinationRevision:target.acceptedRevision,destinationBook:ledgerBooks[Number(targetBook.value)].profile?.id ?? '@primary',
+                accounts:mapping,referenceDomain:domain.value.trim() || null});
+              await postingStatus(binding,business);
+            }),button('Back',list));
+          accountsForBooks();
+        }),button('Back',list));
     }
 
     async function choose(binding, business, worker) {

@@ -1,4 +1,5 @@
 """Narrow maintenance commands through the existing signed WebOS gateway."""
+import json
 import re
 from datetime import date
 from uuid import UUID
@@ -6,6 +7,8 @@ from uuid import UUID
 from webos_storage.policy import Denied, exact, parts
 
 FIELDS = {
+    'rent-route': ('business','path','revision','book','destination','destinationRevision','destinationBook','accounts','referenceDomain'),
+    'rent-status': ('business','path'),
     'work-list': (), 'business-create': ('business', 'name'),
     'worker-membership': ('business', 'worker', 'active'),
     'work-assign': ('business', 'path', 'revision', 'book', 'job', 'worker'),
@@ -35,11 +38,35 @@ def dispatch(store, principal, request):
         if op == 'work-list':
             businesses = db.execute('SELECT * FROM webos_teams.my_businesses()').fetchall()
             assignments = db.execute('SELECT * FROM webos_property.list_assignments()').fetchall()
-            return {'businesses': [{'id': str(key), 'name': name, 'role': role} for key, name, role in businesses],
+            return {'rentPosting': bool(getattr(store, 'on_project_activity', None)),
+                    'businesses': [{'id': str(key), 'name': name, 'role': role} for key, name, role in businesses],
                     'assignments': [{'business': str(team), 'name': name, 'project': str(project), 'file': filename,
                                      'book': book, 'job': job}
                                     for team, name, project, filename, book, job in assignments]}
         team = uuid(request['business'])
+        if op in ('rent-route','rent-status'):
+            if not getattr(store, 'on_project_activity', None):
+                raise Denied('Rent posting unavailable')
+            source = list(parts(request['path']))
+            if op == 'rent-status':
+                rows = db.execute('SELECT * FROM webos_accounting.route_status(%s,%s)',(team,source)).fetchall()
+                return {'routes': [dict(book=b,destinationBook=d,posted=p,pending=n,issue=i) for b,d,p,n,i in rows]}
+            mapping = request['accounts']
+            if not isinstance(mapping,dict) or not 1 <= len(mapping) <= 1000 or any(
+                not isinstance(k,str) or not isinstance(v,str) or not 1 <= len(v) <= 128 or not 1 <= len(k) <= 64
+                for k,v in mapping.items()):
+                raise Denied('Choose source and destination accounts')
+            domain = request['referenceDomain']
+            if domain is not None and (not isinstance(domain,str) or not 1 <= len(domain.strip()) <= 120 or domain.strip()!=domain):
+                raise Denied('Expected a bank reference domain')
+            source_book = identifier(request['book'])
+            target_book = request['destinationBook']
+            if target_book != '@primary':
+                target_book = identifier(target_book)
+            route, = db.execute('SELECT webos_property.route_rent(%s,%s,%s,%s,%s,%s,%s,%s,%s)', (
+                team,source,request['revision'],source_book,list(parts(request['destination'])),
+                request['destinationRevision'],target_book,json.dumps(mapping),domain)).fetchone()
+            return {'route':str(route)}
         if op == 'business-create':
             name = request['name']
             if not isinstance(name, str) or not 1 <= len(name) <= 120 or name.strip() != name:

@@ -71,3 +71,9 @@ def dispatch(store, principal, request):
         revision, = db.execute('SELECT webos_property.complete_work(%s,%s,%s,%s,%s,%s)',
                                (*key, request['revision'], day)).fetchone()
         return {'revision': revision}
+
+
+def read_native_project(db, names, item, ordinal):
+    """Build the current owner's project from its accepted relational snapshot."""
+    model, = db.execute('SELECT webos_property.open_native(%s,%s,%s)', (names, item, ordinal)).fetchone()
+    return model

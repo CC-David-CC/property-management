@@ -94,8 +94,8 @@ export async function installTeamMaintenance(studio, context, signal) {
         };
         body.append(button('Add worker',() => membership(true)), button('Remove worker',() => membership(false)));
         const binding = studio.inspect();
-        if (binding.path && !binding.dirty) {
-          body.append(button('Assign from saved project',() => choose(binding.path,team.value,worker.value.trim())));
+        if (binding.path && binding.acceptedRevision && !binding.dirty) {
+          body.append(button('Assign from saved project',() => choose(binding,team.value,worker.value.trim())));
         }
       }
       body.append(element('h3','My assigned work'));
@@ -106,10 +106,21 @@ export async function installTeamMaintenance(studio, context, signal) {
       body.append(button('Refresh assignments',list));
     }
 
-    async function choose(path, business, worker) {
+    function checkBinding(binding) {
+      const visible = studio.inspect();
+      if (visible.path !== binding.path || visible.acceptedRevision !== binding.acceptedRevision || visible.dirty) {
+        throw Error('Reopen your saved project before assigning work.');
+      }
+    }
+
+    async function choose(binding, business, worker) {
       if (!worker) throw Error('Enter the worker account ID first.');
+      checkBinding(binding);
+      const path = binding.path;
       const file = await context.files.read(path);
       current();
+      checkBinding(binding);
+      if (file.acceptedRevision !== binding.acceptedRevision) throw Error('The saved project changed. Reopen it before assigning work.');
       const doc = JSON.parse(new TextDecoder().decode(file.data));
       const books = doc.format === 'property-management-portfolio' ? doc.books : [{id:'main',name:'Main book',backup:doc}];
       const jobs = books.flatMap(book => (book.backup.collections.workOrders ?? []).map(job => ({book,job})));
@@ -119,7 +130,8 @@ export async function installTeamMaintenance(studio, context, signal) {
         select.append(...jobs.map(({book,job},i) => new Option(book.name+' · '+job.title+' · '+job.id,String(i))));
         body.append(field('Work order',select),button('Assign work order',async () => {
           const {book,job} = jobs[Number(select.value)];
-          await request('work-assign',{business,path,revision:file.acceptedRevision,book:book.id,job:job.id,worker});
+          checkBinding(binding);
+          await request('work-assign',{business,path,revision:binding.acceptedRevision,book:book.id,job:job.id,worker});
           await list();
           message.textContent = 'Work order assigned.';
         }));

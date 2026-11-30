@@ -1,0 +1,3 @@
+BEGIN;
+GRANT EXECUTE ON FUNCTION webos_property.route_rent(uuid,text[],text,text,text[],text,text,jsonb,text) TO :"files_role";
+COMMIT;

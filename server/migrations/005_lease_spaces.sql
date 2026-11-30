@@ -81,7 +81,7 @@ CREATE OR REPLACE VIEW webos_property.record_export AS SELECT r.book,r.collectio
         WHEN r.collection='leases' THEN jsonb_build_object('propertyId',lu.property,'unitId',l.unit,'start',to_char(l.starts,'YYYY-MM-DD'),
             'end',to_char(l.ends,'YYYY-MM-DD'),'type',l.lease_type,'deposit',l.deposit,'draft',l.draft,
             'additionalUnitIds',coalesce((SELECT jsonb_agg(s.unit ORDER BY s.position)
-                FROM webos_property.lease_space s WHERE (s.book,s.lease)=(r.book,r.id) AND s.position>1),'[]'),
+                FROM webos_property.lease_space s WHERE s.book=r.book AND s.lease=r.id AND s.position>1),'[]'),
             'guarantees',coalesce((SELECT jsonb_agg(jsonb_build_object('partyId',g.party,'unitId',g.unit) ORDER BY g.position)
                 FROM webos_property.lease_guarantee g WHERE (g.book,g.lease)=(r.book,r.id)),'[]'),
             'tenantIds',coalesce((SELECT jsonb_agg(t.tenant ORDER BY t.position) FROM webos_property.lease_tenant t

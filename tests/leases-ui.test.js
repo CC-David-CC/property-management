@@ -177,6 +177,36 @@ describe('lease screens', () => {
     expect(ctx.app.ledger().bill(bill.id).balance).toBe(0);
   });
 
+  it('shows every open location before recording a partial payment, including zero shares', async () => {
+    const { buildBill } = await import('../src/core/ledger.js');
+    const { ACC } = await import('../src/core/accounts.js');
+    const vendorId = ctx.store.all('vendors')[0].id;
+    const properties = ['North', 'South', 'West', 'East'].map(name => ctx.store.put('properties', { name }));
+    const unit = ctx.store.put('units', { propertyId: properties[0].id, name: 'Unit 1' });
+    const items = properties.map((property, i) => ({
+      propertyId: property.id, unitId: i === 0 ? unit.id : null, accountId: ACC.repairs, amount: 10001,
+    }));
+    const bill = ctx.store.put('transactions', buildBill({ vendorId, items, date: TODAY, ref: 'FIRE-04' }));
+    const dialog = ctx.dialogs.payBillsDialog({ billIds: [bill.id] });
+    await settle();
+    const form = openDialogEl();
+    const input = form.querySelector('input[type=checkbox]:checked[aria-label^="Pay bill"]').closest('tr').querySelector('[aria-label="Amount to pay"]');
+    const preview = form.querySelector('section[aria-label="Payment allocation"]');
+    setMoney(input, '400.05');
+    expect(preview.textContent).toContain('outstanding balance');
+    expect(preview.querySelectorAll('tbody tr')).toHaveLength(0);
+    setMoney(input, '0.02');
+    const cells = [...preview.querySelectorAll('tbody tr')].map(row => [...row.cells].map(cell => cell.textContent));
+    expect(cells).toEqual([
+      ['FIRE-04', 'North · Unit 1', '$0.01'], ['FIRE-04', 'South', '$0.00'],
+      ['FIRE-04', 'West', '$0.01'], ['FIRE-04', 'East', '$0.00'],
+    ]);
+    await submitDialog();
+    const posted = await dialog;
+    expect(posted.lines.filter(line => line.accountId === ACC.ap).map(line => [line.propertyId, line.amount]))
+      .toEqual([[properties[0].id, 1], [properties[2].id, 1]]);
+  });
+
   it('pays only the bills shown, not ones a vendor filter hides', async () => {
     const vendors = ctx.store.all('vendors');
     const [va, vb] = vendors;

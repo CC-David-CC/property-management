@@ -25,6 +25,7 @@ import {
   buildPayment,
   buildRefund,
   buildTransfer,
+  billPaymentShares,
   billStatus,
   kindLabel,
   suggestAllocation,
@@ -692,7 +693,30 @@ export function payBillsDialog({ vendorId = null, billIds = null } = {}) {
   // Only the bills on screen are paid; ones a vendor filter hides stay
   // ticked for when they are shown again, but are not part of this payment.
   const visible = () => all.filter((b) => !vendorFilter.value || b.vendorId === vendorFilter.value);
-  const recalc = () => (totalEl.textContent = money(visible().map((b) => state.get(b.id)).filter((s) => s.checked).reduce((t, s) => t + s.input.cents, 0)));
+  const preview = h('section.stack', { 'aria-label': 'Payment allocation' });
+  const recalc = () => {
+    const selected = visible().filter((bill) => state.get(bill.id).checked);
+    totalEl.textContent = money(selected.reduce((sum, bill) => sum + state.get(bill.id).input.cents, 0));
+    preview.replaceChildren();
+    preview.hidden = selected.length === 0;
+    if (preview.hidden) return;
+    const rows = [];
+    for (const bill of selected) {
+      const entry = state.get(bill.id).input;
+      if (!entry.validity.valid || entry.cents <= 0 || entry.cents > ledger.bill(bill.id).balance) {
+        preview.append(h('p.notice.warning', 'Enter a valid payment within the outstanding balance to see its allocation.'));
+        return;
+      }
+      for (const share of billPaymentShares(bill, entry.cents, ledger.bill(bill.id).payments)) {
+        const property = lookup.property(share.propertyId)?.name || share.propertyId || 'No property assigned';
+        const unit = lookup.unit(share.unitId)?.name || share.unitId;
+        rows.push(h('tr', h('td', bill.ref || bill.memo || bill.id), h('td', [property, unit].filter(Boolean).join(' · ')), h('td.r.num', money(share.amount))));
+      }
+    }
+    preview.append(h('h3', 'Payment allocation'), h('div.table-wrap', h('table.table',
+      h('thead', h('tr', h('th', { scope: 'col' }, 'Bill'), h('th', { scope: 'col' }, 'Property / unit'), h('th.r', { scope: 'col' }, 'Payment'))),
+      h('tbody', rows))));
+  };
   const draw = () => {
     const shown = visible();
     if (!shown.length) {
@@ -749,7 +773,7 @@ export function payBillsDialog({ vendorId = null, billIds = null } = {}) {
     title: 'Pay bills',
     size: 'wide',
     submitLabel: 'Record payments',
-    body: () => h('div.stack', field('Show bills from', vendorFilter), listWrap, h('div.tx-rows-total', h('span.grow', 'Total to pay'), totalEl), h('div.form-grid.three', field('Payment date', when, { required: true }), field('Pay from', bank), field('Method', method)), h('div.form-grid', field('Check or reference', ref, { hint: 'Numbers count up for each vendor paid' }), field('Memo', memo))),
+    body: () => h('div.stack', field('Show bills from', vendorFilter), listWrap, preview, h('div.tx-rows-total', h('span.grow', 'Total to pay'), totalEl), h('div.form-grid.three', field('Payment date', when, { required: true }), field('Pay from', bank), field('Method', method)), h('div.form-grid', field('Check or reference', ref, { hint: 'Numbers count up for each vendor paid' }), field('Memo', memo))),
     submit: ({ error }) => {
       const selections = visible()
         .map((b) => [b.id, state.get(b.id)])

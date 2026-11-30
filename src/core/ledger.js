@@ -169,46 +169,51 @@ export function buildBill({ vendorId, date, dueDate, items, memo, ref, id, workO
   return { ...base('bill', { id, date, memo, ref, workOrderId, attachments }), vendorId, dueDate: dueDate || date, propertyId: propertyIds.length === 1 ? propertyIds[0] : null, lines };
 }
 
-/**
- * Pay one or more bills from a bank account. `allocations` are
- * [{ billId, amount }]; `bills` maps billId -> bill so each payment line
- * lands on the same properties as the bill it pays. `previous` are earlier
- * payments on those bills, so a part payment is spread over what each
- * property still owes and the last one clears every property exactly.
- */
+/** Outstanding debt and proposed payment by property and unit, in bill-line order. */
+export function billPaymentShares(bill, amount, previous = [], replacingId) {
+  if (!Number.isSafeInteger(amount) || amount < 0) throw new Error('Enter a payment in whole minor units.');
+  const locations = new Map();
+  const key = (line) => JSON.stringify([line.propertyId ?? null, line.unitId ?? null]);
+  for (const line of bill?.lines || []) {
+    if (line.accountId !== ACC.ap) continue;
+    const k = key(line);
+    if (!locations.has(k)) locations.set(k, { propertyId: line.propertyId, unitId: line.unitId, owed: 0n });
+    locations.get(k).owed -= BigInt(line.amount);
+  }
+  for (const payment of previous) {
+    if (payment.voided || (replacingId && payment.id === replacingId)) continue;
+    for (const line of payment.lines || []) {
+      if (line.accountId !== ACC.ap || line.billId !== bill?.id) continue;
+      const location = locations.get(key(line));
+      if (location) location.owed -= BigInt(line.amount);
+    }
+  }
+  const open = [...locations.values()].filter((location) => location.owed > 0n);
+  const total = open.reduce((balance, location) => balance + location.owed, 0n);
+  const payment = BigInt(amount);
+  if (payment > total) throw new Error('A payment is larger than what is owed on its bill.');
+  let cumulative = 0n;
+  let allocated = 0n;
+  return open.map(({ propertyId, unitId, owed }) => {
+    cumulative += owed;
+    const through = (2n * payment * cumulative + total) / (2n * total);
+    const share = Number(through - allocated);
+    allocated = through;
+    return { propertyId, unitId, amount: share };
+  });
+}
+
+/** Pay bills by crediting the bank and reducing the payable at each matching location. */
 export function buildBillPayment({ vendorId, date, bankAccountId = ACC.operating, method = 'check', ref, memo, allocations, bills, previous = [], id }) {
   const lines = [];
-  const allocs = allocations.map((a) => ({ billId: a.billId, amount: int(a.amount) })).filter((a) => a.amount > 0);
-  const key = (l) => `${l.propertyId || ''}|${l.unitId || ''}`;
+  const allocs = allocations.filter((a) => a.amount !== 0).map(({ billId, amount }) => ({ billId, amount }));
   for (const a of allocs) {
     const bill = bills.get ? bills.get(a.billId) : bills[a.billId];
-    // What the bill still owes per property and unit.
-    const open = new Map();
-    for (const l of (bill?.lines || []).filter((x) => x.accountId === ACC.ap)) {
-      const k = key(l);
-      if (!open.has(k)) open.set(k, { propertyId: l.propertyId, unitId: l.unitId, owed: 0 });
-      open.get(k).owed += -l.amount;
-    }
-    for (const p of previous) {
-      if (p.voided || p.id === id) continue;
-      for (const l of p.lines || []) if (l.accountId === ACC.ap && l.billId === a.billId && open.has(key(l))) open.get(key(l)).owed -= l.amount;
-    }
-    const parts = [...open.values()].filter((o) => o.owed > 0);
-    const owed = parts.reduce((total, part) => total + BigInt(part.owed), 0n);
-    const payment = BigInt(a.amount);
-    if (payment > owed) throw new Error('A payment is larger than what is owed on its bill.');
-    // Round the cumulative entitlement. Its last value is exactly the payment,
-    // and its increase at each location is between zero and that location's debt.
-    let cumulativeOwed = 0n;
-    let allocated = 0n;
-    for (const o of parts) {
-      cumulativeOwed += BigInt(o.owed);
-      const through = (2n * payment * cumulativeOwed + owed) / (2n * owed);
-      const share = Number(through - allocated);
-      allocated = through;
-      if (!share) continue;
-      lines.push({ accountId: ACC.ap, amount: share, propertyId: o.propertyId, unitId: o.unitId, vendorId, billId: a.billId });
-      lines.push({ accountId: bankAccountId, amount: -share, propertyId: o.propertyId, unitId: o.unitId, vendorId });
+    for (const share of billPaymentShares(bill, a.amount, previous, id)) {
+      if (!share.amount) continue;
+      const location = { propertyId: share.propertyId, unitId: share.unitId, vendorId };
+      lines.push({ accountId: ACC.ap, amount: share.amount, ...location, billId: a.billId });
+      lines.push({ accountId: bankAccountId, amount: -share.amount, ...location });
     }
   }
   return { ...base('bill-payment', { id, date, memo, ref }), vendorId, bankAccountId, method, allocations: allocs, lines };

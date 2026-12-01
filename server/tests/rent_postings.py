@@ -12,9 +12,10 @@ import uuid
 import psycopg
 
 
-def rehearse(database, opening, oracle, *, vendors=False, catalog=False):
+def rehearse(database, opening, oracle, *, vendors=False, catalog=False, catalog_destination=False):
     allowed = re.fullmatch(r'webos_qa_(rent_accounting|vendor_books)_[0-9]{2}', database)
-    if not allowed and not (catalog and re.fullmatch(r'webos_qa_property_generated[0-9]{2}', database)):
+    if not (allowed or (catalog and re.fullmatch(r'webos_qa_property_generated[0-9]{2}', database))
+                    or (catalog_destination and re.fullmatch(r'webos_qa_accounting_catalog[0-9]{2}', database))):
         raise ValueError('Expected a private rent posting rehearsal database')
     db = psycopg.connect(dbname=database, autocommit=True)
     sql = db.execute
@@ -23,7 +24,7 @@ def rehearse(database, opening, oracle, *, vendors=False, catalog=False):
     team = uuid.uuid4()
     label = 'Vale QA ' + str(team)[:8]
     source = uuid.uuid4() if catalog else label + '.propertymgmt'
-    target = label + '.accountingbook'
+    target = uuid.uuid4() if catalog_destination else label + '.accountingbook'
     rows = sql('''SELECT r.subject,r.ordinal,c.bytes FROM webos_files.revision r JOIN webos_files.content c USING(digest)
                   WHERE r.id=%s ORDER BY r.ordinal''', (oracle['sourceFile'],)).fetchall()
     assert [int(r[1]) for r in rows] == list(range(1,33))
@@ -56,6 +57,10 @@ def rehearse(database, opening, oracle, *, vendors=False, catalog=False):
     def save(name, body, old=None):
         if not isinstance(body,bytes):
             body=json.dumps(body,ensure_ascii=False).encode()
+        if catalog_destination and name == target:
+            item, _, accepted, digest, size = sql('SELECT * FROM webos_accounting.save_project(%s,%s,%s,%s)',
+                (name,label,revision(old) if old else None,body)).fetchone()
+            return item,int(accepted.rsplit('.',1)[1]),digest,size
         if isinstance(name,uuid.UUID):
             item, _, accepted, digest, _ = sql('SELECT * FROM webos_property.save_project(%s,%s,%s,%s)',
                 (name,label+' '+str(name)[:8],revision(old) if old else None,body)).fetchone()
@@ -64,6 +69,10 @@ def rehearse(database, opening, oracle, *, vendors=False, catalog=False):
                    ([name],old[2] if old else None,body,hashlib.sha256(body).hexdigest(),revision(old) if old else None)).fetchone()
 
     def read_target():
+        if catalog_destination:
+            item, _, accepted, digest, size, body = sql('SELECT * FROM webos_accounting.open_project(%s,NULL)',(target,)).fetchone()
+            assert hashlib.sha256(body).hexdigest()==digest
+            return (item,int(accepted.rsplit('.',1)[1]),digest,size),json.loads(body)
         row=sql('SELECT * FROM webos_files.file_info(%s)',([target],)).fetchone()
         actual=json.loads(first('SELECT webos_accounting.open_native(%s,%s,%s)',([target],row[0],row[1])))
         return row,actual
@@ -91,6 +100,10 @@ def rehearse(database, opening, oracle, *, vendors=False, catalog=False):
     mapping={'acc-operating':chart['Checking'],'acc-ar':chart['Accounts Receivable'],'acc-rent':chart['Sales']}
 
     def route_for(name,src,dst,family='rent',accounts=mapping):
+        if catalog_destination:
+            return first('SELECT webos_property.configure_catalog_destination(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)',
+                (family,team,None if catalog else [name],name if catalog else None,revision(src),'main',target,
+                    revision(dst),'vale',json.dumps(accounts),'QA statement'))
         params=(team,name if catalog else [name],revision(src),'main',[target],revision(dst),'vale',
                 json.dumps(accounts),'QA statement')
         if catalog:
@@ -115,6 +128,13 @@ def rehearse(database, opening, oracle, *, vendors=False, catalog=False):
             assert route_for(source,src,dst)==route
             refused('stale catalog route binding preserves the existing route','WF409',
                     lambda:route_for(source,(src[0],src[1]+1,src[2]),dst))
+        if catalog_destination:
+            refused('stale Accounting catalog destination cannot replace the route','WF409',
+                    lambda:route_for(source,src,(dst[0],dst[1]+1,dst[2])))
+    if catalog_destination:
+        sql("INSERT INTO webos_files.app_preview VALUES ('accounting',%s) ON CONFLICT DO NOTHING",(other,))
+        with actor(outsider):
+            refused('unrelated enrolled account cannot open the Accounting catalog destination','WF404',read_target)
     if catalog:
         with actor(outsider):
             refused('unrelated actor cannot inspect catalog posting status','42501',

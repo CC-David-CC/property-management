@@ -2,6 +2,7 @@ import {createAppProjectStore,mountBinaryStudio} from './binary-studio.mjs';
 import manifest from './app.json' with {type:'json'};
 
 const projectStore = createAppProjectStore({resource:manifest.id, name:manifest.name, maxBytes:32 * 1024 * 1024});
+const accountingStore = createAppProjectStore({resource:'accounting', name:'Accounting', maxBytes:32 * 1024 * 1024});
 
 export function mount(host) {
   const studio = mountBinaryStudio(host, {
@@ -16,7 +17,7 @@ export function mount(host) {
       const context = await host.storage.workspaceFileContext();
       if (controller.signal.aborted || !context.valid()) return;
       const {installTeamMaintenance} = await import('./native/team-maintenance.mjs');
-      await installTeamMaintenance(studio, context, controller.signal, projectStore);
+      await installTeamMaintenance(studio, context, controller.signal, projectStore, accountingStore);
     }).catch(error => {
       if (!controller.signal.aborted && ![403,404].includes(error.status)) console.warn('Team maintenance unavailable.',error.message);
     });

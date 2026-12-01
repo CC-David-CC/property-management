@@ -10,7 +10,7 @@ function field(title, control) {
   return label;
 }
 
-export async function installTeamMaintenance(studio, context, signal, projectStore) {
+export async function installTeamMaintenance(studio, context, signal, projectStore, accountingStore) {
   function current() {
     if (signal.aborted || !context.valid()) throw new DOMException('Account session ended.', 'AbortError');
   }
@@ -155,14 +155,36 @@ export async function installTeamMaintenance(studio, context, signal, projectSto
     async function configurePostings(binding,business,family) {
       const vendor=family==='vendor';
       checkBinding(binding);
+      const projectSelect = element('select');
+      projectSelect.add(new Option('Choose a saved project',''));
+      projectSelect.add(new Option('Open from My files','files'));
       const destination = element('input');
       destination.placeholder='Accounting.accountingbook';
-      body.replaceChildren(element('h3','Configure '+family+' postings'),field('Accounting file in My files',destination),
+      const fileField = field('Accounting file in My files',destination);
+      let page;
+      const loadMore = button('Load more Accounting projects',()=>loadProjects(page.next));
+      async function loadProjects(after) {
+        page = await accountingStore.list(context.files,after);
+        current();
+        checkBinding(binding);
+        for (const project of page.projects) projectSelect.add(new Option(project.title,project.id));
+        loadMore.hidden=page.next===null;
+      }
+      await loadProjects(null);
+      if (!page.projects.length) projectSelect.value='files';
+      const showFile = () => { fileField.hidden=projectSelect.value!=='files'; };
+      projectSelect.onchange=showFile;
+      showFile();
+      body.replaceChildren(element('h3','Configure '+family+' postings'),
+        field('Saved Accounting project',projectSelect),loadMore,fileField,
         button('Choose books and accounts',async () => {
-          const path=destination.value.trim();
-          if (!path.toLowerCase().endsWith('.accountingbook')) throw Error('Choose an Accounting file in My files.');
+          const selected=projectSelect.value;
+          if (!selected) throw Error('Choose a saved Accounting project.');
+          const path=selected==='files' ? destination.value.trim() : null;
+          if (path!==null && !path.toLowerCase().endsWith('.accountingbook')) throw Error('Choose an Accounting file in My files.');
           const property=await readProject(binding);
-          const target=await context.files.read(path);
+          const target=path===null ? await accountingStore.open(context.files,selected,null) : await context.files.read(path);
+          const targetChoice=path===null ? {project:selected} : path;
           current();
           checkBinding(binding);
           const accounting=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(target.data));
@@ -200,7 +222,7 @@ export async function installTeamMaintenance(studio, context, signal, projectSto
               if (!Object.keys(mapping).length) throw Error('Map the rental accounts used for posting.');
               const operation=binding.project ? family+'-app-route' : family+'-route';
               await request(operation,{business,...sourceSelector(binding),revision:binding.acceptedRevision,book:rentalBooks[Number(sourceBook.value)].id,
-                destination:path,destinationRevision:target.acceptedRevision,destinationBook:ledgerBooks[Number(targetBook.value)].profile?.id ?? '@primary',
+                destination:targetChoice,destinationRevision:target.acceptedRevision,destinationBook:ledgerBooks[Number(targetBook.value)].profile?.id ?? '@primary',
                 accounts:mapping,referenceDomain:domain.value.trim() || null});
               await postingStatus(binding,business,family);
             }),button('Back',list));

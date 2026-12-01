@@ -134,8 +134,16 @@ def dispatch(store, principal, request):
             target_book = request['destinationBook']
             if target_book != '@primary':
                 target_book = identifier(target_book)
+            destination = request['destination']
+            if isinstance(destination, dict):
+                exact(destination, ('project',))
+                args = (family,team,None if catalog else source,source if catalog else None,
+                        request['revision'],source_book,uuid(destination['project']),request['destinationRevision'],
+                        target_book,json.dumps(mapping),domain)
+                route, = db.execute('SELECT webos_property.configure_catalog_destination(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)',args).fetchone()
+                return {'route':str(route)}
             args = (
-                team,source,request['revision'],source_book,list(parts(request['destination'])),
+                team,source,request['revision'],source_book,list(parts(destination)),
                 request['destinationRevision'],target_book,json.dumps(mapping),domain)
             if catalog:
                 route, = db.execute('SELECT webos_property.configure_app_postings(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)',(family,*args)).fetchone()

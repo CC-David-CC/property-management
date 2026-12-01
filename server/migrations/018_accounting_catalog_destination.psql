@@ -1,0 +1,100 @@
+BEGIN;
+
+-- Both Accounting destinations use the same immutable team project,
+-- source event keys and receipt handling.
+CREATE FUNCTION webos_property.configure_project_postings(family text,team uuid,src text[],catalog_id uuid,
+    src_rev text,src_book text,dst text[],dst_catalog uuid,dst_rev text,dst_book text,mapping jsonb,bank_reference_domain text)
+RETURNS uuid LANGUAGE plpgsql SET search_path=pg_catalog AS $$
+DECLARE who text:=webos_teams.manager(team); source_project_id uuid; destination_id uuid;
+    source_file webos_property.current_work_book; dest_file record;
+    src_row webos_property.book; dst_row webos_accounting.book; ch webos_accounting.route;
+BEGIN
+    IF family NOT IN ('rent','vendor') OR family IS NULL THEN
+        RAISE EXCEPTION 'Unknown posting purpose' USING ERRCODE='22023';
+    END IF;
+    IF NOT webos_files.preview_available('property-management') THEN
+        RAISE EXCEPTION 'Property preview unavailable' USING ERRCODE='42501';
+    END IF;
+    IF num_nonnulls(src,catalog_id)<>1 OR num_nonnulls(dst,dst_catalog)<>1 OR
+       (src IS NOT NULL AND (lower(src[cardinality(src)]) LIKE '%.propertymgmt') IS NOT TRUE)
+       OR jsonb_typeof(mapping) IS DISTINCT FROM 'object' OR mapping='{}'
+       OR EXISTS(SELECT FROM jsonb_each(mapping) m WHERE jsonb_typeof(m.value)<>'string')
+    THEN RAISE EXCEPTION 'Source project and account mapping required' USING ERRCODE='22023'; END IF;
+
+    PERFORM pg_advisory_xact_lock(4831,0);
+    IF catalog_id IS NOT NULL THEN
+        source_project_id:=webos_teams.bind_app_project(team,catalog_id,src_rev,'property-management/1-json-1');
+    ELSE
+        source_project_id:=webos_teams.bind_project(team,src,src_rev,'property-management');
+    END IF;
+    SELECT entry.* INTO STRICT source_file FROM webos_teams.project p
+        JOIN webos_property.current_work_book entry ON (entry.subject,entry.id)=(p.owner_subject,p.item)
+        WHERE (p.business,p.project,p.owner_subject)=(team,source_project_id,who);
+    IF dst_catalog IS NULL THEN
+        destination_id:=webos_accounting.bind_book(team,dst,dst_rev);
+        SELECT * INTO STRICT dest_file FROM webos_files.file_info(dst);
+    ELSE
+        destination_id:=webos_accounting.bind_app_book(team,dst_catalog,dst_rev);
+        SELECT a.* INTO STRICT dest_file FROM webos_files.current_app_project a
+            WHERE (a.subject,a.id,a.codec)=(who,dst_catalog,'accounting/1-json-1');
+    END IF;
+    SELECT b.* INTO src_row FROM webos_property.native_revision n JOIN webos_property.book b USING(snapshot)
+        WHERE (n.owner_subject,n.item,n.ordinal,b.local_id)=(who,source_file.id,source_file.ordinal,src_book);
+    SELECT b.* INTO dst_row FROM webos_accounting.snapshot n JOIN webos_accounting.book b USING(snapshot)
+        WHERE (n.owner_subject,n.item,n.ordinal,b.local_id)=(who,dest_file.id,dest_file.ordinal,dst_book);
+    IF src_row.book IS NULL OR dst_row.book IS NULL
+       OR coalesce(src_row.currency,'USD')<>coalesce(dst_row.backup_header#>>'{settings,currency}','USD')
+       OR EXISTS(SELECT FROM jsonb_each_text(mapping) m WHERE NOT EXISTS(SELECT FROM webos_property.record a
+           WHERE (a.book,a.collection,a.id)=(src_row.book,'accounts',m.key)) OR NOT EXISTS(SELECT FROM webos_accounting.record a
+           WHERE (a.book,a.collection,a.id)=(dst_row.book,'accounts',m.value) AND coalesce((a.fields->>'active')::boolean,true)))
+    THEN RAISE EXCEPTION 'Book, currency or account mapping unavailable' USING ERRCODE='22023'; END IF;
+    IF family='vendor' AND (NOT EXISTS(SELECT FROM webos_accounting.record a WHERE
+        (a.book,a.collection,a.id)=(dst_row.book,'accounts',mapping->>'acc-ap') AND a.fields->>'type'='ap')
+        OR NOT EXISTS(SELECT FROM jsonb_each_text(mapping) m JOIN webos_property.record s
+          ON (s.book,s.collection,s.id)=(src_row.book,'accounts',m.key) JOIN webos_accounting.record a
+          ON (a.book,a.collection,a.id)=(dst_row.book,'accounts',m.value)
+          WHERE s.remainder->'bank'='true'::jsonb AND a.fields->>'type'='bank')
+        OR EXISTS(SELECT FROM jsonb_each_text(mapping) m JOIN webos_property.record s
+          ON (s.book,s.collection,s.id)=(src_row.book,'accounts',m.key) JOIN webos_accounting.record a
+          ON (a.book,a.collection,a.id)=(dst_row.book,'accounts',m.value)
+          WHERE (m.key<>'acc-ap' AND a.fields->>'type'='ap') OR
+             ((s.remainder->'bank'='true'::jsonb) IS TRUE)<>(a.fields->>'type'='bank')))
+    THEN RAISE EXCEPTION 'Choose matching payable and bank accounts for vendor postings' USING ERRCODE='22023'; END IF;
+
+    SELECT * INTO ch FROM webos_accounting.route WHERE (business,source_project,source_book,purpose)=(team,source_project_id,src_book,family);
+    IF FOUND THEN
+        IF (ch.destination,ch.destination_book,ch.reference_domain) IS DISTINCT FROM (destination_id,dst_book,bank_reference_domain)
+            OR mapping IS DISTINCT FROM (SELECT jsonb_object_agg(source_account,target_account) FROM webos_accounting.account_mapping WHERE route=ch.route)
+        THEN RAISE EXCEPTION 'Existing posting route differs' USING ERRCODE='WF409'; END IF;
+        RETURN ch.route;
+    END IF;
+    INSERT INTO webos_accounting.route(business,source_project,source_book,destination,destination_book,starting_ordinal,reference_domain,purpose)
+      VALUES(team,source_project_id,src_book,destination_id,dst_book,source_file.ordinal,bank_reference_domain,family)
+      RETURNING * INTO ch;
+    INSERT INTO webos_accounting.account_mapping SELECT ch.route,m.key,m.value FROM jsonb_each_text(mapping) m;
+    INSERT INTO webos_accounting.source_decision(route,source_key,signature,canonical)
+      SELECT DISTINCT ch.route,t.source_key,'opening',NULL::uuid FROM webos_property.native_revision n JOIN webos_property.book b USING(snapshot)
+       CROSS JOIN LATERAL webos_property.financial_events(b.book,family) t WHERE (n.owner_subject,n.item,b.local_id)=(who,source_file.id,src_book);
+    RETURN ch.route;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION webos_property.configure_project_postings(family text,team uuid,src text[],catalog_id uuid,
+    src_rev text,src_book text,dst text[],dst_rev text,dst_book text,mapping jsonb,bank_reference_domain text)
+RETURNS uuid LANGUAGE sql SET search_path=pg_catalog AS $$
+    SELECT webos_property.configure_project_postings(family,team,src,catalog_id,src_rev,src_book,
+        dst,NULL,dst_rev,dst_book,mapping,bank_reference_domain);
+$$;
+
+CREATE FUNCTION webos_property.configure_catalog_destination(family text,team uuid,src text[],catalog_id uuid,
+    src_rev text,src_book text,dst_catalog uuid,dst_rev text,dst_book text,mapping jsonb,bank_reference_domain text)
+RETURNS uuid LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog AS $$
+    SELECT webos_property.configure_project_postings(family,team,src,catalog_id,src_rev,src_book,
+        NULL,dst_catalog,dst_rev,dst_book,mapping,bank_reference_domain);
+$$;
+
+REVOKE ALL ON FUNCTION webos_property.configure_project_postings(text,uuid,text[],uuid,text,text,text[],uuid,text,text,jsonb,text),
+    webos_property.configure_catalog_destination(text,uuid,text[],uuid,text,text,uuid,text,text,jsonb,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION webos_property.configure_catalog_destination(text,uuid,text[],uuid,text,text,uuid,text,text,jsonb,text)
+    TO :"files_role";
+COMMIT;

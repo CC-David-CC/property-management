@@ -1,0 +1,36 @@
+BEGIN;
+
+CREATE FUNCTION webos_property.list_projects(after_id uuid)
+RETURNS TABLE(id uuid,title text,revision text,digest text,size bigint)
+LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog AS $$
+    SELECT * FROM webos_files.list_app_projects('property-management/1-json-1',after_id);
+$$;
+
+CREATE FUNCTION webos_property.open_project(project_id uuid,expected text)
+RETURNS TABLE(id uuid,title text,revision text,digest text,size bigint,body bytea)
+LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog AS $$
+    SELECT * FROM webos_files.open_app_project('property-management/1-json-1',project_id,expected);
+$$;
+
+CREATE FUNCTION webos_property.save_project(project_id uuid,project_title text,expected text,body bytea)
+RETURNS TABLE(id uuid,title text,revision text,digest text,size bigint)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+DECLARE saved record;
+BEGIN
+    IF body IS NULL OR octet_length(body) NOT BETWEEN 1 AND 33554432 THEN
+        RAISE EXCEPTION 'Expected a Property Management project of at most 32 MiB' USING ERRCODE='22023';
+    END IF;
+    SELECT * INTO STRICT saved
+    FROM webos_files.save_app_project('property-management/1-json-1',project_id,project_title,expected,body);
+    IF saved.size>33554432 THEN
+        RAISE EXCEPTION 'Generated property project exceeds 32 MiB' USING ERRCODE='22023';
+    END IF;
+    RETURN QUERY SELECT saved.id,saved.title,saved.revision,saved.digest,saved.size;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION webos_property.list_projects(uuid),webos_property.open_project(uuid,text),
+    webos_property.save_project(uuid,text,text,bytea) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION webos_property.list_projects(uuid),webos_property.open_project(uuid,text),
+    webos_property.save_project(uuid,text,text,bytea) TO :"files_role";
+COMMIT;

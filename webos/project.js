@@ -1,5 +1,6 @@
 import { createMemoryBackend } from '../src/core/backend.js';
 import { BACKUP_FORMAT, BACKUP_VERSION, exportBackup, validateBackup } from '../src/core/backup.js';
+import { ensureDefaults } from '../src/core/bootstrap.js';
 import { newId } from '../src/core/ids.js';
 import { BOOK_CURRENCIES } from '../src/core/money.js';
 import { createStore } from '../src/core/store.js';
@@ -43,10 +44,11 @@ function portfolioReferences(collections) {
   });
 }
 
-async function createBook({ id, name, seed }) {
+async function createBook({ id, name, seed, exportedAt = new Date().toISOString() }) {
   const store = createStore({ backend: createMemoryBackend(seed) });
   await store.init();
-  return { id, name, store };
+  if (!seed.collections) ensureDefaults(store);
+  return { id, name, store, exportedAt };
 }
 
 export function validBookName(name) {
@@ -69,13 +71,19 @@ export async function openPortfolio(doc, codec) {
       }
       ids.add(record.id);
       if (!BOOK_CURRENCIES.includes(record.backup?.settings?.currency)) throw Error('Invalid book currency.');
-      return { id: record.id, name: record.name, seed: seedFrom(record.backup) };
+      return {
+        id: record.id, name: record.name, seed: seedFrom(record.backup),
+        exportedAt: record.backup.exportedAt ?? undefined,
+      };
     });
     activeId = doc.activeBookId;
     if (!ids.has(activeId)) throw Error('The active book is missing from the portfolio.');
   } else {
     activeId = MAIN_BOOK;
-    records = [{ id: MAIN_BOOK, name: 'Main book', seed: doc ? seedFrom(doc) : {} }];
+    records = [{
+      id: MAIN_BOOK, name: 'Main book', seed: doc ? seedFrom(doc) : {},
+      exportedAt: doc?.exportedAt ?? undefined,
+    }];
   }
   const refs = portfolioReferences(records.map(record => record.seed.collections ?? {}));
   const blobs = doc ? codec.unpack(refs, doc.files) : new Map();
@@ -83,8 +91,9 @@ export async function openPortfolio(doc, codec) {
 }
 
 export async function savePortfolio(books, activeBookId, codec, readFile) {
-  const payloads = books.map(({ id, name, store }) => ({
-    id, name, backup: structuredClone(exportBackup(store)),
+  // The same book edition must send the same payload after an unconfirmed save.
+  const payloads = books.map(({ id, name, store, exportedAt }) => ({
+    id, name, backup: structuredClone(exportBackup(store, { now: exportedAt })),
   }));
   const refs = portfolioReferences(payloads.map(book => book.backup.collections));
   const files = await codec.pack(refs, readFile);

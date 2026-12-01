@@ -10,7 +10,7 @@ function field(title, control) {
   return label;
 }
 
-export async function installTeamMaintenance(studio, context, signal) {
+export async function installTeamMaintenance(studio, context, signal, projectStore) {
   function current() {
     if (signal.aborted || !context.valid()) throw new DOMException('Account session ended.', 'AbortError');
   }
@@ -94,7 +94,7 @@ export async function installTeamMaintenance(studio, context, signal) {
         };
         body.append(button('Add worker',() => membership(true)), button('Remove worker',() => membership(false)));
         const binding = studio.inspect();
-        if (binding.path && binding.acceptedRevision && !binding.dirty) {
+        if ((binding.path || binding.project) && binding.acceptedRevision && !binding.dirty) {
           if (rentPosting) {
             body.append(element('h3','Accounting'),button('Configure rent postings',() => configurePostings(binding,team.value,'rent')),
               button('Rent posting status',() => postingStatus(binding,team.value,'rent')));
@@ -116,16 +116,35 @@ export async function installTeamMaintenance(studio, context, signal) {
 
     function checkBinding(binding) {
       const visible = studio.inspect();
-      if (visible.path !== binding.path || visible.acceptedRevision !== binding.acceptedRevision || visible.dirty) {
-        throw Error('Reopen your saved project before assigning work.');
+      if (visible.path !== binding.path || visible.project !== binding.project ||
+          visible.acceptedRevision !== binding.acceptedRevision || visible.dirty) {
+        throw Error('Reopen your saved project.');
       }
+    }
+
+    function sourceSelector(binding) {
+      return binding.project ? {project:binding.project} : {path:binding.path};
+    }
+
+    async function readProject(binding) {
+      checkBinding(binding);
+      const file = binding.project
+        ? await projectStore.open(context.files,binding.project,binding.acceptedRevision)
+        : await context.files.read(binding.path);
+      current();
+      checkBinding(binding);
+      if (file.acceptedRevision !== binding.acceptedRevision) {
+        throw Object.assign(Error('The saved project changed.'),{status:409});
+      }
+      return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(file.data));
     }
 
     async function postingStatus(binding,business,family) {
       checkBinding(binding);
-      const {routes} = await request(family+'-status',{business,path:binding.path});
+      const operation = binding.project ? family+'-app-status' : family+'-status';
+      const {routes} = await request(operation,{business,...sourceSelector(binding)});
       body.replaceChildren(element('h3',family==='rent'?'Rent posting status':'Vendor posting status'));
-      if (!routes.length) body.append(element('p','No '+family+' posting route is configured for this file.'));
+      if (!routes.length) body.append(element('p','No '+family+' posting route is configured for this project.'));
       for (const row of routes) {
         body.append(element('p',row.book+' → '+row.destinationBook+' · '+row.posted+' posted · '+row.pending+' pending'));
         if (row.issue) body.append(element('p',row.issue));
@@ -142,13 +161,11 @@ export async function installTeamMaintenance(studio, context, signal) {
         button('Choose books and accounts',async () => {
           const path=destination.value.trim();
           if (!path.toLowerCase().endsWith('.accountingbook')) throw Error('Choose an Accounting file in My files.');
-          const source=await context.files.read(binding.path);
+          const property=await readProject(binding);
           const target=await context.files.read(path);
           current();
           checkBinding(binding);
-          if (source.acceptedRevision!==binding.acceptedRevision) throw Error('Reopen the latest saved Property project.');
-          const decode=file => JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(file.data));
-          const property=decode(source), accounting=decode(target);
+          const accounting=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(target.data));
           if (accounting.app!=='accounting') throw Error('Choose an Accounting project.');
           const rentalBooks=property.format==='property-management-portfolio' ? property.books : [{id:'main',name:'Main book',backup:property}];
           const ledgerBooks=[{profile:accounting.location,document:accounting},...(accounting.books ?? [])];
@@ -181,7 +198,8 @@ export async function installTeamMaintenance(studio, context, signal) {
               const mapping=Object.fromEntries([...accounts.querySelectorAll('select')].filter(sel => sel.value)
                 .map(sel => [sel.dataset.sourceAccount,sel.value]));
               if (!Object.keys(mapping).length) throw Error('Map the rental accounts used for posting.');
-              await request(family+'-route',{business,path:binding.path,revision:binding.acceptedRevision,book:rentalBooks[Number(sourceBook.value)].id,
+              const operation=binding.project ? family+'-app-route' : family+'-route';
+              await request(operation,{business,...sourceSelector(binding),revision:binding.acceptedRevision,book:rentalBooks[Number(sourceBook.value)].id,
                 destination:path,destinationRevision:target.acceptedRevision,destinationBook:ledgerBooks[Number(targetBook.value)].profile?.id ?? '@primary',
                 accounts:mapping,referenceDomain:domain.value.trim() || null});
               await postingStatus(binding,business,family);
@@ -192,13 +210,7 @@ export async function installTeamMaintenance(studio, context, signal) {
 
     async function choose(binding, business, worker) {
       if (!worker) throw Error('Enter the worker account ID first.');
-      checkBinding(binding);
-      const path = binding.path;
-      const file = await context.files.read(path);
-      current();
-      checkBinding(binding);
-      if (file.acceptedRevision !== binding.acceptedRevision) throw Error('The saved project changed. Reopen it before assigning work.');
-      const doc = JSON.parse(new TextDecoder().decode(file.data));
+      const doc = await readProject(binding);
       const books = doc.format === 'property-management-portfolio' ? doc.books : [{id:'main',name:'Main book',backup:doc}];
       const jobs = books.flatMap(book => (book.backup.collections.workOrders ?? []).map(job => ({book,job})));
       body.replaceChildren(element('h3','Assign a work order'));
@@ -208,7 +220,8 @@ export async function installTeamMaintenance(studio, context, signal) {
         body.append(field('Work order',select),button('Assign work order',async () => {
           const {book,job} = jobs[Number(select.value)];
           checkBinding(binding);
-          await request('work-assign',{business,path,revision:binding.acceptedRevision,book:book.id,job:job.id,worker});
+          const operation = binding.project ? 'work-app-assign' : 'work-assign';
+          await request(operation,{business,...sourceSelector(binding),revision:binding.acceptedRevision,book:book.id,job:job.id,worker});
           await list();
           message.textContent = 'Work order assigned.';
         }));

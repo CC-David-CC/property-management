@@ -11,7 +11,7 @@ from uuid import uuid4
 import psycopg
 
 
-def verify(database, opening, original_pdf):
+def verify(database, opening, original_pdf, *, catalog=False):
     if not re.fullmatch(r'webos_qa_property_generated[0-9]{2}', database):
         raise ValueError('Use a disposable Property rehearsal database')
     checks = []
@@ -92,6 +92,80 @@ def verify(database, opening, original_pdf):
         doc['files'] = {'accepted-lease.pdf':base64.b64encode(original_pdf).decode()}
         collection['leases'][0]['attachments'] = [dict(id='lease-qa',path='accepted-lease.pdf',name='Lease.pdf',
                                                            size=len(original_pdf),type='application/pdf')]
+        if catalog:
+            catalog_id = uuid4()
+            title = 'Fictional properties'
+            create = 'SELECT * FROM webos_property.save_project(%s,%s,%s,%s)'
+            open_catalog = 'SELECT * FROM webos_property.open_project(%s,%s)'
+            initial = (catalog_id, title, None, json.dumps(doc).encode())
+            act(owner)
+            saved = sql(create,initial).fetchone()
+            check('A lost create reply can be retried without a second revision',sql(create,initial).fetchone()==saved)
+            check('The first revision appears in the app catalog',
+                  saved in sql('SELECT * FROM webos_property.list_projects(NULL)').fetchall())
+            received = sql(open_catalog,(catalog_id,saved[2])).fetchone()
+            check('The catalog generates the exact accepted data and attachment',
+                  received[:5]==saved and sha256(received[5]).hexdigest()==saved[3] and json.loads(received[5])==doc)
+            changed = copy.deepcopy(doc)
+            changed['collections']['properties'][0]['notes'] = 'The new inspection note'
+            later = sql(create,(catalog_id,title,saved[2],json.dumps(changed).encode())).fetchone()
+            check('An edited catalog book advances one revision',later[2]==f'{catalog_id}.2')
+            denied('A stale owner edit preserves the accepted catalog revision','WF409',lambda:sql(
+                create,(catalog_id,title,saved[2],initial[3])))
+            denied('Wrong-app content does not advance the catalog revision','22023',lambda:sql(
+                create,(catalog_id,title,later[2],json.dumps({**changed,'app':'records'}).encode())))
+            act(outsider)
+            denied('A guessed catalog ID does not cross account scopes','WF404',lambda:sql(open_catalog,(catalog_id,None)))
+            sql('RESET ROLE')
+            check('The catalog has no Files location or full project blob',sql("""
+                SELECT count(*)=2 AND bool_and(opaque_digest IS NULL)
+                    AND NOT EXISTS(SELECT FROM webos_files.location WHERE id=%s)
+                FROM webos_files.revision WHERE id=%s
+            """,(catalog_id,catalog_id)).fetchone()[0])
+            catalog_team = uuid4()
+            act(owner)
+            one('SELECT webos_teams.create_business(%s,%s)',catalog_team,title)
+            one('SELECT webos_teams.set_worker(%s,%s,true)',catalog_team,worker)
+            assign_catalog = 'SELECT webos_property.assign_app_work(%s,%s,%s,%s,%s,%s)'
+            denied('An earlier revision cannot bind a catalog work order','WF409',lambda:one(
+                assign_catalog,catalog_team,catalog_id,saved[2],'main','repair-qa',worker))
+            catalog_project = one(assign_catalog,catalog_team,catalog_id,later[2],'main','repair-qa',worker)
+            assignment = (catalog_team,catalog_project,'main','repair-qa')
+            open_work = 'SELECT * FROM webos_property.open_work(%s,%s,%s,%s)'
+            complete = 'SELECT webos_property.complete_work(%s,%s,%s,%s,%s,%s)'
+            act(outsider)
+            denied('A different account cannot open an assigned catalog work order','42501',lambda:sql(open_work,assignment))
+            act(worker)
+            assignments = sql('SELECT * FROM webos_property.list_assignments()').fetchall()
+            check('The worker sees the assignment under its app project title',
+                  (catalog_team,title,catalog_project,title,'main','repair-qa') in assignments)
+            check('The assigned command returns only the work order projection',
+                  sql(open_work,assignment).fetchone()==(later[2],'Drain inspection','assigned',None))
+            denied('The assignment grants no access to the owner catalog document','WF404',
+                   lambda:sql(open_catalog,(catalog_id,None)))
+            result = one(complete,*assignment,later[2],'2027-06-02')
+            check('A duplicate catalog work completion returns the accepted revision',
+                  result==f'{catalog_id}.3' and one(complete,*assignment,later[2],'2027-06-02')==result)
+            act(owner)
+            completed = json.loads(sql(open_catalog,(catalog_id,result)).fetchone()[5])
+            completed_job = completed['collections']['workOrders'][0]
+            check('Catalog completion changes only the assigned job',completed_job.pop('status')=='completed' and
+                  completed_job.pop('completedOn')=='2027-06-02' and bool(completed_job.pop('updatedAt')))
+            completed_job['status'] = 'assigned'
+            check('The owner reopens the exact remaining facts and original PDF',completed==changed)
+            denied('An owner save based before the worker action preserves completion','WF409',lambda:sql(
+                create,(catalog_id,title,later[2],json.dumps(changed).encode())))
+            one('SELECT webos_teams.set_worker(%s,%s,false)',catalog_team,worker)
+            act(worker)
+            denied('Removing membership revokes catalog work access immediately','42501',lambda:sql(open_work,assignment))
+            denied('A revoked catalog worker cannot replay a prior write','42501',
+                   lambda:one(complete,*assignment,later[2],'2027-06-02'))
+            sql('RESET ROLE')
+            check('Exactly one catalog completion credits the signed worker',one('''
+                SELECT count(*) FROM webos_property.completion c
+                JOIN webos_files.revision r ON (r.subject,r.id,r.ordinal)=(c.owner_subject,c.item,c.ordinal)
+                WHERE (r.subject,r.id,r.ordinal,r.actor)=(%s,%s,3,%s)
+            ''',owner,catalog_id,worker)==1)
         team = uuid4()
         act(owner)
         first = save(name, doc)

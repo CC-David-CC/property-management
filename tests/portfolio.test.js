@@ -21,6 +21,13 @@ function addLease(book, name, zone, amount) {
 }
 
 describe('property portfolios', () => {
+  it('initializes the default chart before the host watches a new book for edits', async () => {
+    const {books}=await openPortfolio(null,codec);
+    expect(books[0].store.get('accounts',ACC.rent)).toBeDefined();
+    const next=await newBook('Japan','JPY');
+    expect(next.store.get('accounts',ACC.rent)).toBeDefined();
+  });
+
   it('preserves a flat project until a second currency book is added', async () => {
     const { books, activeId } = await openPortfolio(null, codec);
     addLease(books[0], 'West', 'America/Los_Angeles', 100000);
@@ -49,5 +56,19 @@ describe('property portfolios', () => {
     const portfolio = await savePortfolio([...books, europe], books[0].id, codec);
     portfolio.books[1].backup.collections['tx.2028-02'][0].lines = [];
     await expect(openPortfolio(portfolio, codec)).rejects.toThrow('invalid date, month, or posting');
+  });
+
+  it('keeps backup timestamps stable on save retries and reopening', async () => {
+    const opened = await openPortfolio(null, codec);
+    const original = await savePortfolio(opened.books, opened.activeId, codec);
+    original.exportedAt = '2027-06-01T12:00:00.000Z';
+    const { books, activeId } = await openPortfolio(original, codec);
+    const other = await newBook('Japan', 'JPY');
+    const first = await savePortfolio([...books, other], activeId, codec);
+    const retry = await savePortfolio([...books, other], activeId, codec);
+    expect(first.books[0].backup.exportedAt).toBe(original.exportedAt);
+    expect(retry).toEqual(first);
+    const reopened = await openPortfolio(first, codec);
+    expect(await savePortfolio(reopened.books, reopened.activeId, codec)).toEqual(first);
   });
 });

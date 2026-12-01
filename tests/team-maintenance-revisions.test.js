@@ -7,11 +7,14 @@ beforeAll(() => {
 });
 afterEach(() => document.body.replaceChildren());
 
-async function setup() {
+async function setup({catalog = false} = {}) {
   const root = document.createElement('div');
   root.innerHTML = '<div class="binary-studio-tools"></div>';
   document.body.append(root);
-  const binding = {path:'Rentals.propertymgmt', acceptedRevision:'item.1', dirty:false};
+  const binding = {
+    ...(catalog ? {path:null, project:'item'} : {path:'Rentals.propertymgmt'}),
+    acceptedRevision:'item.1', dirty:false,
+  };
   const listing = {businesses:[{id:'team', role:'manager', name:'Vale'}], assignments:[]};
   const request = vi.fn(async () => listing);
   const read = vi.fn(async () => ({
@@ -19,8 +22,10 @@ async function setup() {
       collections:{workOrders:[{id:'repair', title:'Drain'}]}
     }))
   }));
+  const projectStore = {open:vi.fn(async (...args) => read(...args))};
   const studio = {element:root, inspect:() => ({...binding})};
-  await installTeamMaintenance(studio, {valid:() => true, files:{request,read}}, new AbortController().signal);
+  const files = {request,read};
+  await installTeamMaintenance(studio, {valid:() => true, files}, new AbortController().signal, projectStore);
   async function click(label) {
     const button = await vi.waitFor(() => {
       const found = [...root.querySelectorAll('button')].find(node => node.textContent === label);
@@ -33,8 +38,9 @@ async function setup() {
   await click('Team maintenance');
   const workerField = [...root.querySelectorAll('label')].find(node => node.textContent.includes('Worker account ID'));
   workerField.querySelector('input').value = 'worker';
-  const assignments = () => request.mock.calls.filter(([operation]) => operation === 'work-assign');
-  return {root, binding, read, click, assignments};
+  const assignments = () => request.mock.calls.filter(([operation]) =>
+    ['work-assign','work-app-assign'].includes(operation));
+  return {root, binding, read, click, assignments, files, projectStore};
 }
 
 it('requires the opened revision before showing assignable work', async () => {
@@ -63,6 +69,17 @@ it('sends the revision reviewed by the manager with the assignment', async () =>
   await app.click('Assign work order');
   expect(app.assignments()).toEqual([['work-assign', {
     resource:'property-management', business:'team', path:app.binding.path,
+    revision:'item.1', book:'main', job:'repair', worker:'worker'
+  }]]);
+});
+
+it('uses the catalog receipt and assigns the same accepted catalog project', async () => {
+  const app = await setup({catalog:true});
+  await app.click('Assign from saved project');
+  expect(app.projectStore.open).toHaveBeenCalledWith(app.files,'item','item.1');
+  await app.click('Assign work order');
+  expect(app.assignments()).toEqual([['work-app-assign', {
+    resource:'property-management', business:'team', project:'item',
     revision:'item.1', book:'main', job:'repair', worker:'worker'
   }]]);
 });

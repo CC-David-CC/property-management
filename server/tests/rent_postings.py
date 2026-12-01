@@ -12,8 +12,9 @@ import uuid
 import psycopg
 
 
-def rehearse(database, opening, oracle, *, vendors=False):
-    if not re.fullmatch(r'webos_qa_(rent_accounting|vendor_books)_[0-9]{2}', database):
+def rehearse(database, opening, oracle, *, vendors=False, catalog=False):
+    allowed = re.fullmatch(r'webos_qa_(rent_accounting|vendor_books)_[0-9]{2}', database)
+    if not allowed and not (catalog and re.fullmatch(r'webos_qa_property_generated[0-9]{2}', database)):
         raise ValueError('Expected a private rent posting rehearsal database')
     db = psycopg.connect(dbname=database, autocommit=True)
     sql = db.execute
@@ -21,7 +22,8 @@ def rehearse(database, opening, oracle, *, vendors=False):
     check = []
     team = uuid.uuid4()
     label = 'Vale QA ' + str(team)[:8]
-    source, target = label + '.propertymgmt', label + '.accountingbook'
+    source = uuid.uuid4() if catalog else label + '.propertymgmt'
+    target = label + '.accountingbook'
     rows = sql('''SELECT r.subject,r.ordinal,c.bytes FROM webos_files.revision r JOIN webos_files.content c USING(digest)
                   WHERE r.id=%s ORDER BY r.ordinal''', (oracle['sourceFile'],)).fetchall()
     assert [int(r[1]) for r in rows] == list(range(1,33))
@@ -54,6 +56,10 @@ def rehearse(database, opening, oracle, *, vendors=False):
     def save(name, body, old=None):
         if not isinstance(body,bytes):
             body=json.dumps(body,ensure_ascii=False).encode()
+        if isinstance(name,uuid.UUID):
+            item, _, accepted, digest, _ = sql('SELECT * FROM webos_property.save_project(%s,%s,%s,%s)',
+                (name,label+' '+str(name)[:8],revision(old) if old else None,body)).fetchone()
+            return item,int(accepted.rsplit('.',1)[1]),digest
         return sql('SELECT * FROM webos_files.accept_file(%s,%s,%s,%s,%s)',
                    ([name],old[2] if old else None,body,hashlib.sha256(body).hexdigest(),revision(old) if old else None)).fetchone()
 
@@ -84,9 +90,19 @@ def rehearse(database, opening, oracle, *, vendors=False):
     chart={r['name']:r['id'] for r in backup['collections']['accounts']}
     mapping={'acc-operating':chart['Checking'],'acc-ar':chart['Accounts Receivable'],'acc-rent':chart['Sales']}
 
-    def route_for(name,src,dst):
-        return first('SELECT webos_property.route_rent(%s,%s,%s,%s,%s,%s,%s,%s,%s)',
-                     (team,[name],revision(src),'main',[target],revision(dst),'vale',json.dumps(mapping),'QA statement'))
+    def route_for(name,src,dst,family='rent',accounts=mapping):
+        params=(team,name if catalog else [name],revision(src),'main',[target],revision(dst),'vale',
+                json.dumps(accounts),'QA statement')
+        if catalog:
+            return first('SELECT webos_property.configure_app_postings(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)',(family,*params))
+        if family=='rent':
+            return first('SELECT webos_property.route_rent(%s,%s,%s,%s,%s,%s,%s,%s,%s)',params)
+        return first('SELECT webos_property.configure_postings(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)',(family,*params))
+
+    def posting_status(name,family):
+        query = ('SELECT posted,pending FROM webos_property.app_posting_status(%s,%s,%s)' if catalog else
+                 'SELECT posted,pending FROM webos_accounting.posting_status(%s,%s,%s)')
+        return sql(query,(team,name if catalog else [name],family)).fetchall()
 
     with actor(session):
         first('SELECT webos_teams.create_business(%s,%s)',(team,label))
@@ -94,9 +110,18 @@ def rehearse(database, opening, oracle, *, vendors=False):
         dst=save(target,desired)
         route=route_for(source,src,dst)
         assert read_target()[1]==desired
+        assert posting_status(source,'rent')==[(0,0)]
+        if catalog:
+            assert route_for(source,src,dst)==route
+            refused('stale catalog route binding preserves the existing route','WF409',
+                    lambda:route_for(source,(src[0],src[1]+1,src[2]),dst))
+    if catalog:
+        with actor(outsider):
+            refused('unrelated actor cannot inspect catalog posting status','42501',
+                    lambda:posting_status(source,'rent'))
     if vendors:
         vendor_checks(db, actor, session, outsider, team, label, rows, src, dst, source, target,
-                      revision, save, read_target, refused, chart, check)
+                      save, read_target, refused, chart, check, route_for, posting_status)
         db.close()
         return
     count=lambda table: first('SELECT count(*) FROM webos_accounting.'+table+' e JOIN webos_accounting.route r USING(route) WHERE r.business=%s',(team,))
@@ -167,7 +192,7 @@ def rehearse(database, opening, oracle, *, vendors=False):
         edited=deepcopy(accepted)
         edited['books'][0]['document']['backup']['collections']['txns'][0]['memo']='Changed after posting'
         refused('posted journal edit requires a correction','WF409',lambda:save(target,edited,info))
-        save(label+' copy.propertymgmt',bytes(rows[-1][2]))
+        save(uuid.uuid4() if catalog else label+' copy.propertymgmt',bytes(rows[-1][2]))
         restored=save(source,bytes(rows[0][2]),src)
         src=save(source,bytes(rows[-1][2]),restored)
     assert count('event')==26
@@ -180,7 +205,7 @@ def rehearse(database, opening, oracle, *, vendors=False):
         modified=deepcopy(accepted)
         modified['books'][0]['document']['backup']['settings']['currency']='EUR'
         refused('posted dollars cannot be relabeled as euros','WF409',lambda:save(target,modified,info))
-    independent=label+' independent.propertymgmt'
+    independent=uuid.uuid4() if catalog else label+' independent.propertymgmt'
     opening_source=json.loads(bytes(rows[0][2]))
     opening_source['projectId']='side-'+str(team)
     with actor(session):
@@ -234,14 +259,13 @@ def rehearse(database, opening, oracle, *, vendors=False):
     db.close()
 
 def vendor_checks(db, actor, session, outsider, team, label, rows, src, dst, source, target,
-                  revision, save, read_target, refused, chart, checks):
+                  save, read_target, refused, chart, checks, route_for, posting_status):
     sql=db.execute
     def first(stmt,args=()):
         return sql(stmt,args).fetchone()[0]
     accounts={'acc-ap':chart['Accounts Payable'],'acc-operating':chart['Checking'],'acc-repairs':chart['Repairs and Maintenance']}
     def configure(mapping,source_rev=src,dest_rev=dst):
-        return first("SELECT webos_property.configure_postings('vendor',%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-                     (team,[source],revision(source_rev),'main',[target],revision(dest_rev),'vale',json.dumps(mapping),'QA statement'))
+        return route_for(source,source_rev,dest_rev,'vendor',mapping)
     def deliver(event):
         return first('SELECT webos_accounting.deliver(%s,%s)',(team,event))
     def event_for(kind):
@@ -262,7 +286,7 @@ def vendor_checks(db, actor, session, outsider, team, label, rows, src, dst, sou
             if ordinal==8:
                 with db.transaction(force_rollback=True):
                     save(source,bytes(body),src)
-                assert sql("SELECT posted,pending FROM webos_accounting.posting_status(%s,%s,'vendor')",(team,[source])).fetchall()==[(0,0)]
+                assert posting_status(source,'vendor')==[(0,0)]
             src=save(source,bytes(body),src)
     bill,payment=event_for('bill'),event_for('bill-payment')
     assert sql("SELECT e.ordinal,e.kind FROM webos_accounting.event e WHERE e.route=%s ORDER BY ordinal",(route,)).fetchall()==[(8,'bill'),(12,'bill-payment')]
@@ -277,8 +301,8 @@ def vendor_checks(db, actor, session, outsider, team, label, rows, src, dst, sou
             if first('SELECT webos_accounting.advance()') is None: break
         latest,doc=read_target()
         assert latest[1]==29
-        rent=sql("SELECT posted,pending FROM webos_accounting.route_status(%s,%s)",(team,[source])).fetchall()
-        vendor=sql("SELECT posted,pending FROM webos_accounting.posting_status(%s,%s,'vendor')",(team,[source])).fetchall()
+        rent=posting_status(source,'rent')
+        vendor=posting_status(source,'vendor')
         assert rent==[(26,0)] and vendor==[(2,0)]
     journals=doc['books'][0]['document']['backup']['collections']['txns']
     def values(asof):
@@ -320,7 +344,7 @@ def vendor_checks(db, actor, session, outsider, team, label, rows, src, dst, sou
         old=save(source,bytes(rows[0][2]),src)
         src=save(source,bytes(rows[-1][2]),old)
         assert info[1]==31 and read_target()[0][1]==31
-        save(label+' unbound.propertymgmt',bytes(rows[-1][2]))
+        save(uuid.uuid4() if isinstance(source,uuid.UUID) else label+' unbound.propertymgmt',bytes(rows[-1][2]))
     assert first('SELECT count(*) FROM webos_accounting.event WHERE route=%s',(route,))==4
     checks.append('dated reversals compensate the two postings, and historical restore or copy emits no extra journals')
     multi=json.loads(bytes(rows[-1][2]))

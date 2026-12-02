@@ -11,8 +11,10 @@ from uuid import uuid4
 import psycopg
 
 
-def verify(database, opening, original_pdf, *, catalog=False):
-    if not re.fullmatch(r'webos_qa_property_generated[0-9]{2}', database):
+def verify(database, opening, original_pdf, *, catalog=False, registered=False):
+    named_rehearsal = re.fullmatch(r'webos_qa_property_generated[0-9]{2}', database)
+    release_restore = registered and database == 'webos_qa_lantern_financing_verified01'
+    if not (named_rehearsal or release_restore):
         raise ValueError('Use a disposable Property rehearsal database')
     checks = []
     codec = 'property-management/1-json-1'
@@ -36,11 +38,18 @@ def verify(database, opening, original_pdf, *, catalog=False):
             else:
                 raise AssertionError(label)
 
-        owner, worker = sql('''SELECT c.owner_subject,r.actor FROM webos_property.completion c
-            JOIN webos_files.revision r ON (r.subject,r.id,r.ordinal)=(c.owner_subject,c.item,c.ordinal)
-            WHERE c.owner_subject<>r.actor LIMIT 1''').fetchone()
-        outsider = one("""SELECT subject FROM webos_property.native_access
-                        WHERE subject NOT IN (%s,%s) LIMIT 1""", owner, worker)
+        if registered:
+            actors = ['user:' + str(uuid4()) for _ in range(3)]
+            for subject in actors:
+                sql('INSERT INTO webos_identity.account(subject,username,password_hash,created) VALUES(%s,%s,%s,1)',
+                    (subject, 'qaproperty' + uuid4().hex[:12], 'unusable'))
+            owner, worker, outsider = actors
+        else:
+            owner, worker = sql('''SELECT c.owner_subject,r.actor FROM webos_property.completion c
+                JOIN webos_files.revision r ON (r.subject,r.id,r.ordinal)=(c.owner_subject,c.item,c.ordinal)
+                WHERE c.owner_subject<>r.actor LIMIT 1''').fetchone()
+            outsider = one("""SELECT subject FROM webos_property.native_access
+                            WHERE subject NOT IN (%s,%s) LIMIT 1""", owner, worker)
         epochs = sql('SELECT t.epoch::text,a.epoch::text FROM webos_files.tree_authority t CROSS JOIN webos_files.admission_authority a').fetchone()
         sessions = {}
 
@@ -58,6 +67,21 @@ def verify(database, opening, original_pdf, *, catalog=False):
             keys = ('subject','session','key_x','key_y','tree_epoch','admission_epoch')
             for key, value in zip(keys, sessions[subject], strict=True):
                 one('SELECT set_config(%s,%s,true)', 'webos_files.'+key, value)
+            if registered and one('SELECT webos_files.open_home()') == 'pending':
+                one("SELECT webos_files.finish_tree_home(ARRAY['Documents'])")
+
+        if registered:
+            act(owner)
+            catalog_list = 'SELECT * FROM webos_property.list_projects(NULL)'
+            denied('An ordinary account cannot list the unpublished app', '42501', lambda: sql(catalog_list))
+            sql('RESET ROLE')
+            sql("INSERT INTO webos_files.app_preview VALUES('property-management',%s)", (owner,))
+            act(owner)
+            denied('The legacy native grant still applies during a preview', '42501', lambda: sql(catalog_list))
+            sql('RESET ROLE')
+            sql('DELETE FROM webos_files.app_preview WHERE subject=%s', (owner,))
+            sql("INSERT INTO webos_files.released_app VALUES ('property-management')")
+            sql('INSERT INTO webos_teams.registered_access VALUES (true)')
 
         def token(row):
             return f'{row[0]}.{row[1]}'
@@ -239,5 +263,12 @@ def verify(database, opening, original_pdf, *, catalog=False):
         sql('RESET ROLE')
         check('No Accounting event was reissued by restoring the earlier routed version',one('SELECT count(*) FROM webos_accounting.event')==before)
         check('The earlier accepted bytes remain exact',one('SELECT webos_files.revision_bytes(%s,%s,%s)',route_owner,item,previous)==archived)
+        if registered:
+            sql("DELETE FROM webos_files.released_app WHERE app='property-management'")
+            act(owner)
+            denied('Policy rollback closes the app to the ordinary account', '42501', lambda: sql(catalog_list))
+            sql('RESET ROLE')
+            check('Policy rollback preserves the completed named property project',
+                  sha256(one('SELECT webos_files.revision_bytes(%s,%s,%s)', owner, current[0], current[1])).hexdigest() == current[2])
         db.rollback()
     return dict(checks=checks, originalPDFDigest=pdf_digest, novelWholeProjectBlobs=0, checkDataRolledBack=True)

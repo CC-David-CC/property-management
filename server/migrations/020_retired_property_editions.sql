@@ -23,26 +23,55 @@ EXCEPTION WHEN data_exception OR integrity_constraint_violation THEN
 END;
 $$;
 
--- These projections already resolve the typed posting lines, lease terms
--- and ordered child facts. Use attachment digests without copying bytes.
+-- Compare the typed facts of the requested snapshot only. The full export
+-- views reconstruct whole books and are too expensive inside the Files lock.
 CREATE FUNCTION webos_property.business_evidence(edition bigint) RETURNS text
 LANGUAGE sql STABLE SET search_path=pg_catalog SET jit=off AS $$
-    SELECT encode(sha256(convert_to(jsonb_agg(jsonb_build_array(b.local_id,b.currency,r.collection,export.value,
-        (SELECT jsonb_agg(jsonb_build_array(a.position,a.path,f.digest) ORDER BY a.position)
+    WITH books AS MATERIALIZED (
+        SELECT b.book,b.local_id,b.currency FROM webos_property.book b WHERE b.snapshot=edition
+    ), typed AS (
+        SELECT l.book,l.collection,l.id,jsonb_build_array(to_jsonb(l)-'book',
+            (SELECT jsonb_agg(to_jsonb(s)-'book' ORDER BY s.position) FROM webos_property.lease_space s
+              WHERE (s.book,s.lease)=(l.book,l.id)),
+            (SELECT jsonb_agg(to_jsonb(g)-'book' ORDER BY g.position) FROM webos_property.lease_guarantee g
+              WHERE (g.book,g.lease)=(l.book,l.id)),
+            (SELECT jsonb_agg(to_jsonb(t)-'book' ORDER BY t.position) FROM webos_property.lease_tenant t
+              WHERE (t.book,t.lease)=(l.book,l.id)),
+            (SELECT jsonb_agg(to_jsonb(c)-'book' ORDER BY c.position) FROM webos_property.recurring_charge c
+              WHERE (c.book,c.lease)=(l.book,l.id))) AS details
+        FROM books JOIN webos_property.lease_terms l USING(book)
+        WHERE l.draft IS DISTINCT FROM true
+        UNION ALL
+        SELECT p.book,p.collection,p.id,jsonb_build_array(to_jsonb(p)-'book',
+            (SELECT jsonb_agg(to_jsonb(l)-'book' ORDER BY l.position) FROM webos_property.posting_line l
+              WHERE (l.book,l.posting)=(p.book,p.id)),
+            (SELECT to_jsonb(v)-'book' FROM webos_property.vendor_bill v WHERE (v.book,v.bill)=(p.book,p.id)),
+            (SELECT to_jsonb(v)-'book' FROM webos_property.vendor_payment v WHERE (v.book,v.payment)=(p.book,p.id)),
+            (SELECT jsonb_agg(to_jsonb(a)-'book' ORDER BY a.position) FROM webos_property.bill_allocation a
+              WHERE (a.book,a.payment)=(p.book,p.id)),
+            (SELECT jsonb_agg(to_jsonb(a)-'book' ORDER BY a.line_position) FROM webos_property.bill_allocation_line a
+              WHERE (a.book,a.payment)=(p.book,p.id)))
+        FROM books JOIN webos_property.posting p USING(book)
+        UNION ALL
+        SELECT s.book,s.collection,s.id,jsonb_build_array(to_jsonb(s)-'book',
+            (SELECT jsonb_agg(to_jsonb(c)-'book' ORDER BY c.position) FROM webos_property.reconciliation_selection c
+              WHERE (c.book,c.reconciliation)=(s.book,s.id)))
+        FROM books JOIN webos_property.bank_reconciliation s USING(book)
+        WHERE s.status='reconciled'
+        UNION ALL
+        SELECT j.book,j.collection,j.id,
+            (SELECT jsonb_agg(to_jsonb(e)-'book' ORDER BY e.field,e.position) FROM webos_property.record_list_entry e
+             WHERE (e.book,e.collection,e.record_id)=(j.book,j.collection,j.id))
+        FROM books JOIN webos_property.record j USING(book)
+        WHERE j.collection='workOrders' AND j.remainder->>'status' IN ('completed','cancelled')
+    )
+    SELECT encode(sha256(convert_to(jsonb_agg(jsonb_build_array(b.local_id,b.currency,r.collection,r.id,r.remainder,t.details,
+        (SELECT jsonb_agg(jsonb_build_array(a.position,a.path,f.digest,a.metadata) ORDER BY a.position)
          FROM webos_property.attachment_ref a JOIN webos_property.attachment f USING(book,path)
          WHERE (a.book,a.collection,a.record_id)=(r.book,r.collection,r.id)))
         ORDER BY b.local_id,r.collection,r.id)::text,'UTF8')),'hex')
-    FROM webos_property.book b JOIN webos_property.record r USING(book)
-    JOIN webos_property.ordered_record_export export
-      ON (export.book,export.collection,export.position)=(r.book,r.collection,r.position)
-    WHERE b.snapshot=edition AND (
-        (r.collection='leases' AND EXISTS(SELECT FROM webos_property.lease_terms l
-         WHERE (l.book,l.id)=(r.book,r.id) AND l.draft IS DISTINCT FROM true))
-        OR EXISTS(SELECT FROM webos_property.posting p WHERE (p.book,p.collection,p.id)=(r.book,r.collection,r.id))
-        OR (r.collection='reconciliations' AND EXISTS(SELECT FROM webos_property.bank_reconciliation s
-              WHERE (s.book,s.id)=(r.book,r.id) AND s.status='reconciled'))
-        OR (r.collection='workOrders' AND r.remainder->>'status' IN ('completed','cancelled'))
-    )
+    FROM typed t JOIN books b USING(book)
+    JOIN webos_property.record r ON (r.book,r.collection,r.id)=(t.book,t.collection,t.id)
 $$;
 REVOKE ALL ON FUNCTION webos_property.business_evidence(bigint) FROM PUBLIC;
 

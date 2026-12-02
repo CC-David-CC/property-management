@@ -22,6 +22,7 @@ def verify(database, opening, original_pdf, *, catalog=False, registered=False, 
     elif not (named_rehearsal or release_restore):
         raise ValueError('Use a disposable Property rehearsal database')
     checks = []
+    cleanup_seconds = []
     codec = 'property-management/1-json-1'
     pdf_digest = sha256(original_pdf).hexdigest()
     with psycopg.connect(dbname=database) as db:
@@ -306,7 +307,10 @@ def verify(database, opening, original_pdf, *, catalog=False, registered=False, 
                     return result
 
             def purge():
-                return renewal('SELECT webos_credit.purge_retired_files(%s)',owner)
+                started=time.perf_counter()
+                result=renewal('SELECT webos_credit.purge_retired_files(%s)',owner)
+                cleanup_seconds.append(round(time.perf_counter()-started,3))
+                return result
 
             # Use both actual signed completion paths from the existing suite.
             selected_team,selected_project,selected_label = (catalog_team,catalog_project,title) if catalog else (team,project,name)
@@ -460,4 +464,7 @@ def verify(database, opening, original_pdf, *, catalog=False, registered=False, 
                 removed=0,directories=0,content=0,preserved=swept['preserved'],deferred=0))
             sql('SET CONSTRAINTS ALL IMMEDIATE')
         db.rollback()
-    return dict(checks=checks, originalPDFDigest=pdf_digest, novelWholeProjectBlobs=0, checkDataRolledBack=True)
+    result=dict(checks=checks, originalPDFDigest=pdf_digest, novelWholeProjectBlobs=0, checkDataRolledBack=True)
+    if retirement:
+        result['cleanupSeconds']=cleanup_seconds
+    return result

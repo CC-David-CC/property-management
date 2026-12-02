@@ -86,3 +86,9 @@ In the signed-in preview, open Property Management from Office. Use **New** or *
 Migrations 015–017 follow Storage 032–033. Save compares the accepted revision. A conflict keeps the draft available for **Save as**. Managers can assign work from an accepted catalog project in **Team maintenance**. The worker sees the project title and assigned work order. Completing it updates the owner's revision and records the worker's account and date. Membership removal immediately removes access to assignments.
 
 Rent and vendor routes can now start from a catalog project. Pick the existing Accounting destination, location and matching accounts in **Team maintenance**. Rent and vendor decisions are committed with their outgoing events. The existing Accounting queue applies them and reports posted and pending counts. The Accounting destination still uses its `.accountingbook` entry in My files.
+
+## Account retirement
+
+Retirement keeps accepted lease terms and originals, posted rent, reconciled bank statements, and the exact editions referenced by journal and repair receipts. Older opaque files that already have validated Property facts use the same cleanup rules. Unreferenced drafts and unused posting links can be removed.
+
+A worker with the original assignment and current membership can reopen their own signed repair receipt in **Team maintenance**. The receipt shows the accepted revision, title and completion date. It grants no access to the full portfolio. A receipt remains read-only, and revoking the team grant removes it from the worker's view. Pending journals still follow the existing Accounting destination's retirement gate.

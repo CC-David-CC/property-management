@@ -11,16 +11,28 @@ from uuid import uuid4
 import psycopg
 
 
-def verify(database, opening, original_pdf, *, catalog=False, registered=False):
+def verify(database, opening, original_pdf, *, catalog=False, registered=False, retirement=False, migration=None):
     named_rehearsal = re.fullmatch(r'webos_qa_property_generated[0-9]{2}', database)
     release_restore = registered and database == 'webos_qa_lantern_financing_verified01'
-    if not (named_rehearsal or release_restore):
+    if retirement:
+        expected,count = (('webos_qa_retired_inventory_package01',240) if migration else
+                          ('webos_qa_retired_property_package01',241))
+        if database!=expected or not registered:
+            raise ValueError('Use the isolated Property retirement restore')
+    elif not (named_rehearsal or release_restore):
         raise ValueError('Use a disposable Property rehearsal database')
     checks = []
     codec = 'property-management/1-json-1'
     pdf_digest = sha256(original_pdf).hexdigest()
     with psycopg.connect(dbname=database) as db:
         sql = db.execute
+        if retirement:
+            sql("SET LOCAL statement_timeout='65s'")
+            assert sql('SELECT count(*) FROM webos_release.migration').fetchone()==(count,)
+            if migration:
+                sql('SET LOCAL ROLE webos_live_migrator')
+                sql(migration)
+                sql('RESET ROLE')
 
         def one(query, *values):
             return sql(query, values).fetchone()[0]
@@ -53,7 +65,7 @@ def verify(database, opening, original_pdf, *, catalog=False, registered=False):
         epochs = sql('SELECT t.epoch::text,a.epoch::text FROM webos_files.tree_authority t CROSS JOIN webos_files.admission_authority a').fetchone()
         sessions = {}
 
-        def act(subject):
+        def act(subject, ready=True):
             sql('RESET ROLE')
             if subject not in sessions:
                 sid = str(uuid4())
@@ -67,10 +79,10 @@ def verify(database, opening, original_pdf, *, catalog=False, registered=False):
             keys = ('subject','session','key_x','key_y','tree_epoch','admission_epoch')
             for key, value in zip(keys, sessions[subject], strict=True):
                 one('SELECT set_config(%s,%s,true)', 'webos_files.'+key, value)
-            if registered and one('SELECT webos_files.open_home()') == 'pending':
+            if ready and registered and one('SELECT webos_files.open_home()') == 'pending':
                 one("SELECT webos_files.finish_tree_home(ARRAY['Documents'])")
 
-        if registered:
+        if registered and not retirement:
             act(owner)
             catalog_list = 'SELECT * FROM webos_property.list_projects(NULL)'
             denied('An ordinary account cannot list the unpublished app', '42501', lambda: sql(catalog_list))
@@ -179,11 +191,12 @@ def verify(database, opening, original_pdf, *, catalog=False, registered=False):
             check('The owner reopens the exact remaining facts and original PDF',completed==changed)
             denied('An owner save based before the worker action preserves completion','WF409',lambda:sql(
                 create,(catalog_id,title,later[2],json.dumps(changed).encode())))
-            one('SELECT webos_teams.set_worker(%s,%s,false)',catalog_team,worker)
-            act(worker)
-            denied('Removing membership revokes catalog work access immediately','42501',lambda:sql(open_work,assignment))
-            denied('A revoked catalog worker cannot replay a prior write','42501',
-                   lambda:one(complete,*assignment,later[2],'2027-06-02'))
+            with db.transaction(force_rollback=retirement):
+                one('SELECT webos_teams.set_worker(%s,%s,false)',catalog_team,worker)
+                act(worker)
+                denied('Removing membership revokes catalog work access immediately','42501',lambda:sql(open_work,assignment))
+                denied('A revoked catalog worker cannot replay a prior write','42501',
+                       lambda:one(complete,*assignment,later[2],'2027-06-02'))
             sql('RESET ROLE')
             check('Exactly one catalog completion credits the signed worker',one('''
                 SELECT count(*) FROM webos_property.completion c
@@ -226,9 +239,10 @@ def verify(database, opening, original_pdf, *, catalog=False, registered=False):
             original_row.pop(field,None)
         check('Work and private financial facts otherwise remained identical',now==doc)
         denied('Competing owner save is stale','WF409',lambda:save(name,doc,first))
-        one('SELECT webos_teams.set_worker(%s,%s,false)',team,worker)
-        act(worker)
-        denied('Retry after membership removal is refused','42501',lambda:one(command,*work))
+        with db.transaction(force_rollback=retirement):
+            one('SELECT webos_teams.set_worker(%s,%s,false)',team,worker)
+            act(worker)
+            denied('Retry after membership removal is refused','42501',lambda:one(command,*work))
 
         sql('RESET ROLE')
         check('Both Files revisions have no whole-project bytes',one('''SELECT count(*) FROM webos_files.revision r
@@ -263,12 +277,187 @@ def verify(database, opening, original_pdf, *, catalog=False, registered=False):
         sql('RESET ROLE')
         check('No Accounting event was reissued by restoring the earlier routed version',one('SELECT count(*) FROM webos_accounting.event')==before)
         check('The earlier accepted bytes remain exact',one('SELECT webos_files.revision_bytes(%s,%s,%s)',route_owner,item,previous)==archived)
-        if registered:
+        if registered and not retirement:
             sql("DELETE FROM webos_files.released_app WHERE app='property-management'")
             act(owner)
             denied('Policy rollback closes the app to the ordinary account', '42501', lambda: sql(catalog_list))
             sql('RESET ROLE')
             check('Policy rollback preserves the completed named property project',
                   sha256(one('SELECT webos_files.revision_bytes(%s,%s,%s)', owner, current[0], current[1])).hexdigest() == current[2])
+        if retirement:
+            def catalog_info(row):
+                return row[0],int(row[2].rsplit('.',1)[1]),row[3],row[4]
+
+            def read_exact(row):
+                body=one('SELECT webos_files.revision_bytes(%s,%s,%s)',owner,*row[:2])
+                assert (sha256(body).hexdigest(),len(body))==row[2:4],row
+                return json.loads(body)
+
+            def ordinals(row):
+                return [r[0] for r in sql('SELECT ordinal FROM webos_files.revision WHERE (subject,id)=(%s,%s) ORDER BY ordinal',
+                                           (owner,row[0]))]
+
+            def renewal(query,*args):
+                with db.transaction():
+                    sql('SET LOCAL ROLE webos_live_renewal')
+                    assert sql('SELECT rolsuper,rolbypassrls FROM pg_roles WHERE rolname=current_user').fetchone()==(False,False)
+                    result=one(query,*args)
+                    sql('RESET ROLE')
+                    return result
+
+            def purge():
+                return renewal('SELECT webos_credit.purge_retired_files(%s)',owner)
+
+            # Use both actual signed completion paths from the existing suite.
+            selected_team,selected_project,selected_label = (catalog_team,catalog_project,title) if catalog else (team,project,name)
+            ledger_collections={key:[] for key in one('SELECT webos_accounting.collections()')}
+            ledger_collections['accounts']=[{'id':'cash','type':'bank'},{'id':'ar','type':'ar'},{'id':'rent','type':'income'}]
+            act(owner)
+            if catalog:
+                selected=catalog_info(sql(open_catalog,(catalog_id,None)).fetchone())
+            else:
+                selected=current[:4]
+            accepted_completion=token(selected)
+            saved_head=selected[1]
+            ledger_item=uuid4()
+            accounts={'app':'accounting','version':1,'projectId':str(uuid4()),'backup':{
+                'format':'puter-bookkeeping-backup','version':1,'settings':{'currency':'USD'},
+                'collections':ledger_collections}}
+            ledger=catalog_info(sql('SELECT * FROM webos_accounting.save_project(%s,%s,NULL,%s)',
+                                    (ledger_item,'Synthetic legal trust ledger',json.dumps(accounts).encode())).fetchone())
+            mapping=json.dumps({'acc-operating':'cash','acc-ar':'ar','acc-rent':'rent'})
+
+            def source_route(row,names,app_item):
+                return one('SELECT webos_property.configure_catalog_destination(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)',
+                           'rent',selected_team,names,app_item,token(row),'main',ledger_item,token(ledger),'@primary',mapping,None)
+
+            route_id=source_route(selected,None if catalog else [name],catalog_id if catalog else None)
+            raw=b'%PDF-1.4\n% Synthetic unissued lease '+uuid4().hex.encode()
+            draft=copy.deepcopy(doc)
+            draft['projectId']=str(uuid4())
+            for lease in draft['collections']['leases']:
+                lease['draft']=True
+            draft['collections']['leases'][0]['attachments'][0]['size']=len(raw)
+            draft['files']['accepted-lease.pdf']=base64.b64encode(raw).decode()
+            legacy=save('Private adoption draft.txt',draft)
+            private_name='Private adoption draft.propertymgmt'
+            one('SELECT webos_files.change_location(%s,%s,%s,%s)',
+                ['Private adoption draft.txt'],legacy[2],[private_name],token(legacy))
+            check('An opaque legacy draft acquires Property ownership on normal rename',
+                  json.loads(one('SELECT webos_property.open_native(%s,%s,%s)',[private_name],*legacy[:2]))==draft)
+            unused_route=source_route(legacy,[private_name],None)
+            deny_project=lambda:one('SELECT webos_property.purge_private_project(%s,%s)',owner,legacy[0])
+            denied('Files runtime cannot call the Property purge directly','42501',deny_project)
+
+            def save_selected(body,previous):
+                if catalog:
+                    return catalog_info(sql(create,(catalog_id,title,token(previous),json.dumps(body).encode())).fetchone())
+                return save(name,body,previous)[:4]
+
+            if catalog:
+                working=json.loads(sql(open_catalog,(catalog_id,None)).fetchone()[5])
+            else:
+                working=open_doc(name,selected)
+            lease=working['collections']['leases'][0]
+            scope={'propertyId':lease['propertyId'],'unitId':lease['unitId']}
+            charge={'id':'retired-rent-charge','kind':'charge','date':'2027-06-01','leaseId':lease['id'],
+                    'lines':[dict(scope,accountId='acc-ar',amount=120000,forAccountId='acc-rent'),
+                             dict(scope,accountId='acc-rent',amount=-120000)]}
+            payment={'id':'retired-rent-payment','kind':'payment','date':'2027-06-02','leaseId':lease['id'],
+                     'bankAccountId':'acc-operating',
+                     'lines':[dict(scope,accountId='acc-operating',amount=80000),
+                              dict(scope,accountId='acc-ar',amount=-80000,forAccountId='acc-rent')]}
+            working['collections']['transactions']=[charge,payment]
+            working['collections']['reconciliations']=[dict(id='retired-june-close', accountId='acc-operating',
+                statementDate='2027-06-30',status='reconciled',statementBalance=80000,reconciledOn='2027-06-30',
+                clearedBalance=80000,cleared=[payment['id']])]
+            posted=save_selected(working,selected)
+            private_later=copy.deepcopy(working)
+            private_later['collections']['workOrders'].append(dict(id='unissued-repair',title='Private proposed repair',
+                status='new',propertyId=property_id,unitId=unit_id))
+            unissued=save_selected(private_later,posted)
+            if catalog:
+                one(assign_catalog,selected_team,catalog_id,token(unissued),'main','unissued-repair',worker)
+            else:
+                one('SELECT webos_property.assign_work(%s,%s,%s,%s,%s,%s)',
+                    selected_team,[name],token(unissued),'main','unissued-repair',worker)
+
+            sql('RESET ROLE')
+            check('The adopted opaque draft is classified before expiry',
+                  one("SELECT app FROM webos_files.preview_item WHERE (subject,id)=(%s,%s)",owner,legacy[0])=='property-management')
+            check('Historical opaque Property editions are registered for cleanup',not one("""
+                SELECT EXISTS(SELECT FROM webos_property.native_revision n JOIN webos_files.revision r
+                  ON (r.subject,r.id,r.ordinal)=(n.owner_subject,n.item,n.ordinal) WHERE r.codec IS NULL
+                  AND NOT EXISTS(SELECT FROM webos_files.preview_item p
+                                 WHERE (p.subject,p.id,p.app)=(r.subject,r.id,'property-management')))
+            """))
+            denied('Renewal cannot purge an active owner','42501',purge)
+            one('SELECT webos_credit.finish_signup(%s)',owner)
+            fee=str(uuid4())
+            one("SELECT webos_ledger.reserve_charge(%s,%s,9801,'Synthetic prior charge')",fee,owner)
+            one("SELECT webos_ledger.finish_charge(%s,%s,'posted')",fee,owner)
+            due=one('UPDATE webos_credit.account_lifetime SET paid_through='
+                    'floor(extract(epoch FROM clock_timestamp()))-60 WHERE subject=%s RETURNING paid_through',owner)
+            def expire():
+                return renewal('SELECT webos_credit.process_due(%s,%s)',owner,due)
+            check('Pending rent charge and partial payment defer the exhausted landlord',
+                  expire()=='deferred' and one('SELECT count(*) FROM webos_accounting.event WHERE route=%s',route_id)==2)
+            act(owner)
+            assert one('SELECT webos_accounting.advance()')==0
+            assert one('SELECT webos_accounting.advance()')==0
+            check('Normal Accounting retry processes both journal entries once',one('SELECT webos_accounting.advance()') is None)
+            sql('RESET ROLE')
+            with db.transaction(force_rollback=True):
+                sql("UPDATE webos_files.home_permission SET allowed=false WHERE subject=%s AND operation='read'",(owner,))
+                check('Retirement cannot publish receipts after the original Files read grant was removed',
+                      expire()=='retiring' and one('SELECT count(*) FROM webos_property.retired_work_scope WHERE business=%s',
+                                                   selected_team)==0)
+            check('Retirement succeeds after posting and the repeat skips',expire()=='retiring' and expire()=='skipped')
+            check('Command grants never publish the private property book',
+                  one("SELECT count(*) FROM webos_teams.retired_project_entry WHERE subject=%s AND kind='property-management'",owner)==0)
+            swept=purge()
+            assert swept['removed']>=1 and swept['deferred']==0,swept
+            check('The opaque private lease draft, unused route and PDF are removed',
+                  not ordinals(legacy) and not one('SELECT EXISTS(SELECT FROM webos_accounting.route WHERE route=%s)',unused_route)
+                  and not one('SELECT EXISTS(SELECT FROM webos_files.content WHERE digest=%s)',sha256(raw).hexdigest()))
+            check('The signed completion and posted close survive while the new repair draft is removed',
+                  {saved_head,posted[1]}.issubset(ordinals(posted)) and unissued[1] not in ordinals(posted))
+            check('An unfinished assignment is removed without closing the worker’s completed receipt',
+                  not one('SELECT EXISTS(SELECT FROM webos_property.assignment WHERE (business,project,work_order)='
+                          "(%s,%s,'unissued-repair'))",selected_team,selected_project))
+            check('The exact signed lease and repair completion regenerate at the accepted checksum',
+                  read_exact(selected)['files']['accepted-lease.pdf']==base64.b64encode(original_pdf).decode())
+            check('The closed statement and 800 USD partial receipt match their accepted edition',
+                  read_exact(posted)['collections']['reconciliations']==working['collections']['reconciliations'])
+            check('Both exact destination receipts and the original posting amounts remain',
+                  one('SELECT count(*) FROM webos_accounting.event e JOIN webos_accounting.delivery d USING(event) '
+                      'WHERE e.route=%s AND e.ordinal=%s',route_id,posted[1])==2
+                  and dict(sql('SELECT l.account,sum(l.amount) FROM webos_accounting.event_line l '
+                               'JOIN webos_accounting.event e USING(event) WHERE e.route=%s GROUP BY l.account',(route_id,)))
+                      =={'ar':40000,'cash':80000,'rent':-120000})
+            with db.transaction():
+                act(owner,ready=False)
+                denied('The retired manager’s old session cannot reopen Property','42501',
+                       lambda:one('SELECT webos_files.file_info(%s)',[name]))
+                sql('RESET ROLE')
+            lookup='SELECT * FROM webos_property.open_work(%s,%s,%s,%s)'
+            scope_args=(selected_team,selected_project,'main','repair-qa')
+            act(outsider)
+            denied('A guessed repair ID does not expose a retired work receipt','42501',lambda:one(lookup,*scope_args))
+            act(worker)
+            check('The matching worker reopens the exact scoped signed completion',
+                  sql(lookup,scope_args).fetchone()==(accepted_completion,'Drain inspection','completed','2027-06-02')
+                  and (selected_team,selected_project,selected_label,'main','repair-qa') in sql(
+                      'SELECT business,project,file_name,book,work_order FROM webos_property.list_assignments()').fetchall())
+            denied('The retired work receipt cannot be changed or resubmitted','42501',
+                   lambda:one(command,*scope_args,accepted_completion,'2027-06-03'))
+            sql('RESET ROLE')
+            sql('DELETE FROM webos_teams.member WHERE (business,subject)=(%s,%s)',(selected_team,worker))
+            act(worker)
+            denied('Revoking the original membership closes the preserved receipt','42501',lambda:one(lookup,*scope_args))
+            sql('RESET ROLE')
+            check('A repeated cleanup leaves every preserved item intact',purge()==dict(
+                removed=0,directories=0,content=0,preserved=swept['preserved'],deferred=0))
+            sql('SET CONSTRAINTS ALL IMMEDIATE')
         db.rollback()
     return dict(checks=checks, originalPDFDigest=pdf_digest, novelWholeProjectBlobs=0, checkDataRolledBack=True)

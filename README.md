@@ -1,6 +1,6 @@
 # Property Management for WebOS
 
-Open **Office → Property Management** to manage properties, units, leases, tenants, rent records, maintenance, and reports. Draft and log correspondence in the project.
+Open **Management → Property Management** to manage properties, units, leases, tenants, rent records, maintenance, and reports. Draft and log correspondence in the project.
 
 Save an editable `.propertymgmt` portfolio with attachments in **My files** and reopen it from Files. Anon projects are temporary within the guest session.
 

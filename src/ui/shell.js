@@ -15,7 +15,6 @@ import { openSearch } from './search.js';
 import { createActions } from '../views/create.js';
 import { navCounts } from '../core/counts.js';
 
-const REPO_URL = 'https://github.com/CC-David-CC/property-management';
 const RAIL_KEY = 'propertymgmt.rail';
 const GROUPS_KEY = 'propertymgmt.navGroups';
 
@@ -232,11 +231,6 @@ export function buildShell({ portfolioButton } = {}) {
       h('a.nav-link.foot-link', { href: '#/settings', 'data-nav': 'settings', title: 'Settings' }, icon('settings', 19), h('span.label', 'Settings')),
       h(
         'div.rail-foot-row',
-        h(
-          'a.icon-btn',
-          { href: REPO_URL, target: '_blank', rel: 'noopener noreferrer', 'aria-label': 'Source code on GitHub (opens in a new tab)', title: 'Source code on GitHub' },
-          icon('github', 18),
-        ),
         railToggle,
       ),
     ),
@@ -260,11 +254,6 @@ export function buildShell({ portfolioButton } = {}) {
     h('div.spacer'),
     portfolioButton,
     h('button.icon-btn.show-mobile', { type: 'button', 'aria-label': 'Create', onClick: (e) => openCreateMenu(e.currentTarget) }, icon('plus', 20)),
-    h(
-      'a.icon-btn.desktop-only',
-      { href: REPO_URL, target: '_blank', rel: 'noopener noreferrer', 'aria-label': 'Source code on GitHub (opens in a new tab)', title: 'Source code on GitHub' },
-      icon('github'),
-    ),
     h(
       'button.icon-btn.desktop-only',
       { type: 'button', 'aria-label': 'Keyboard shortcuts', title: 'Keyboard shortcuts (?)', onClick: () => showShortcuts() },
@@ -425,10 +414,6 @@ function openMoreSheet() {
         h(
           'ul.list',
           h('li', h('a.list-item', { href: '#/settings', onClick: () => close() }, icon('settings', 20), h('span.title', 'Settings'))),
-          h(
-            'li',
-            h('a.list-item', { href: REPO_URL, target: '_blank', rel: 'noopener noreferrer' }, icon('github', 20), h('span.title.grow', 'Source code on GitHub'), icon('external', 16)),
-          ),
         ),
       ),
   });

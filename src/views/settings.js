@@ -15,7 +15,6 @@ import { teamSection } from './settings/team.js';
 import { listsSection } from './settings/lists.js';
 import pkg from '../../package.json';
 
-const REPO_URL = 'https://github.com/CC-David-CC/property-management';
 
 export const SECTIONS = [
   { id: 'company', label: 'Company', icon: 'building' },
@@ -265,10 +264,6 @@ function aboutSection() {
       h('div.row', h('img', { src: './icons/icon-192.png', alt: '', width: 48, height: 48, style: { borderRadius: '12px' } }), h('div', h('div.about-name', 'Property Management'), h('div.subtle', `Version ${pkg.version} · Early alpha`))),
       h('p.muted', 'Free and open-source property management: properties, leases, rent, accounting, maintenance and reports. Save your editable portfolio in WebOS My files.'),
       h('div.notice.warning', icon('warning'), h('span', 'This app is in early development. Features may change and data could be lost, so keep backups and do not use it for real tenant, lease or accounting records yet.')),
-      h(
-        'div.row.wrap',
-        h('a.btn', { href: REPO_URL, target: '_blank', rel: 'noopener noreferrer' }, icon('github', 16), 'Source code on GitHub'),
-      ),
       h('h3.about-sub', 'Open-source components'),
       h('ul.about-list', h('li', 'Lucide icons, ISC license')),
     ),

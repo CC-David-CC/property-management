@@ -89,8 +89,9 @@ export async function installTeamMaintenance(studio, context, signal, projectSto
         team.onchange = () => { selectedTeam = team.value; };
         body.append(element('h3','Manage workers'),field('Business',team),field('Worker account ID',worker));
         const membership = async active => {
-          await request('worker-membership',{business:team.value,worker:worker.value.trim(),active});
-          message.textContent = active ? 'Worker added.' : 'Worker removed from this business.';
+          const membership=await request('worker-membership',{business:team.value,worker:worker.value.trim(),active});
+          message.textContent = membership.invited ? 'Invitation sent. The worker can accept in My businesses.' :
+            active ? 'Worker added.' : 'Worker removed from this business.';
         };
         body.append(button('Add worker',() => membership(true)), button('Remove worker',() => membership(false)));
         const binding = studio.inspect();

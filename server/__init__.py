@@ -6,6 +6,7 @@ from datetime import date
 from uuid import UUID
 
 from webos_storage.policy import Denied, exact, parts
+from webos_storage.team_projects import set_worker_membership
 
 POSTING_ROUTE_FIELDS = ('revision','book','destination','destinationRevision','destinationBook','accounts','referenceDomain')
 POSTING_FIELDS = {
@@ -166,8 +167,7 @@ def dispatch(store, principal, request):
         if op == 'worker-membership':
             if type(request['active']) is not bool:
                 raise Denied('Expected membership state')
-            db.execute('SELECT webos_teams.set_worker(%s,%s,%s)', (team, worker, request['active']))
-            return {'active': request['active']}
+            return set_worker_membership(db, team, worker, request['active'])
         book, job = identifier(request['book']), identifier(request['job'])
         if op == 'work-assign':
             project, = db.execute('SELECT webos_property.assign_work(%s,%s,%s,%s,%s,%s)',

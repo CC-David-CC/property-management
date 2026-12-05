@@ -359,7 +359,7 @@ BEGIN
     WHERE (v.manager,v.item,v.book,v.property,v.recipient)=(c.manager,c.item,c.book,c.property,c.recipient)
       AND v.unit IS NOT DISTINCT FROM c.unit AND v.day<=c.day;
     digest:=encode(sha256(content),'hex');
-    INSERT INTO webos_files.content VALUES(digest,content) ON CONFLICT DO NOTHING;
+    INSERT INTO webos_files.content(bytes) VALUES(content) ON CONFLICT DO NOTHING;
     INSERT INTO webos_exchange.original VALUES(r.accepted,original_key,digest);
     INSERT INTO webos_exchange.offer(channel,sender,recipient,request_id,origin,label)
         VALUES('records',c.manager,c.recipient,gen_random_uuid(),r.accepted,left('Vacant property history · '||c.place,160))

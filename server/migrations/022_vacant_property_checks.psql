@@ -295,7 +295,7 @@ BEGIN
             'entry','call','status','assigned','items','[]'::jsonb,'createdAt',stamp,'updatedAt',stamp,
             'inspectionId',c.inspection,'inspectionArea',follow_up,'signedFieldVisit',assignment,
             'signedAssignee',(SELECT username FROM webos_identity.account WHERE subject=c.technician));
-        doc:=jsonb_set(doc,seen.path||'workOrders',coalesce(seen.lists->'workOrders','[]')||jsonb_build_array(work),true);
+        doc:=jsonb_set(doc,seen.path||ARRAY['workOrders'],coalesce(seen.lists->'workOrders','[]')||jsonb_build_array(work),true);
         report:=report||jsonb_build_object('vacantFollowUp',assignment,'vacantFollowUpArea',follow_up);
         INSERT INTO webos_property.assignment VALUES(c.business,c.project,c.book,assignment::text,c.technician);
     END IF;

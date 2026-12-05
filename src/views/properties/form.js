@@ -6,6 +6,7 @@ import { pageHeader, field, textInput, textarea, select, moneyInput, emptyState 
 import { navigate } from '../../ui/router.js';
 import { toast } from '../../ui/toast.js';
 import { PROPERTY_TYPES } from '../../core/settings.js';
+import { spaceUse } from '../../core/space-use.js';
 import { isPropertyTimeZone } from '../../core/dates.js';
 import { displayName } from '../../core/format.js';
 import { newId } from '../../core/ids.js';
@@ -47,6 +48,7 @@ export function render(ctx) {
   const year = textInput({ name: 'yearBuilt', type: 'number', min: 1700, max: 2100, value: draft.yearBuilt ?? '' });
   const description = textarea({ name: 'description', rows: 3, value: draft.description || '', placeholder: 'A short description for listings and your team' });
   const addr = addressFields(draft.address || {}, { required: true });
+  const parcel = textInput({ name: 'parcelReference', value: draft.parcelReference || '', maxlength: 160 });
   const country = textInput({ name: 'country', value: draft.address?.country, autocomplete: 'country-name' });
   const zones = new Set(['UTC', ...Intl.supportedValuesOf('timeZone')]);
   if (draft.timeZone) zones.add(draft.timeZone);
@@ -68,6 +70,7 @@ export function render(ctx) {
       h('div.form-grid', field('Property name', name, { span2: true, required: true }), field('Type', type), field('Year built', year)),
       nameError,
       h('div.form-grid', ...addr.node),
+      field('Land or parcel reference', parcel),
       h('div.form-grid', field('Country', country), field('Property time zone', zone, {
         hint: 'Used for the property’s lease dates and automatic posting.',
       })),
@@ -253,7 +256,7 @@ export function render(ctx) {
   form.append(h('div.rn-form-cols', h('div.stack', details), h('div.stack', management, unitsCard)), actions);
 
   const snapshot = () =>
-    JSON.stringify({ n: name.value, t: type.value, y: year.value, d: description.value, a: addr.value(), am: draft.amenities, o: draft.owners, m: manager.value, b: bank.value, r: reserve.value, u: units });
+    JSON.stringify({ n: name.value, t: type.value, y: year.value, d: description.value, a: addr.value(), parcel: parcel.value, am: draft.amenities, o: draft.owners, m: manager.value, b: bank.value, r: reserve.value, u: units });
   const initial = snapshot();
 
   form.addEventListener('submit', (e) => {
@@ -283,6 +286,11 @@ export function render(ctx) {
       ownersBody.querySelector('input')?.focus();
       return;
     }
+    if (existing && lookup.unitsOf(existing.id).some(unit => spaceUse(unit) === 'owner-occupied' &&
+      !unit.rights.ownerId && !owners.some(owner => owner.ownerId === unit.rights.occupantOwnerId))) {
+      toast('Update the occupying owner on the affected unit before changing property ownership.', { type: 'error' });
+      return;
+    }
     const single = SINGLE.has(type.value);
     if (!existing && !single) {
       // Two units with one name would be indistinguishable everywhere.
@@ -300,6 +308,7 @@ export function render(ctx) {
       yearBuilt: year.value ? Number(year.value) : null,
       description: description.value.trim(),
       address: { ...address, country: country.value.trim() },
+      parcelReference: parcel.value.trim(),
       timeZone: zone.value || null,
       owners: owners.map((o) => ({ ownerId: o.ownerId, pct: Number(o.pct) || 0 })),
       managerId: manager.value || null,

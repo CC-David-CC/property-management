@@ -9,10 +9,12 @@ import { field, textInput, textarea, moneyInput } from '../../ui/components.js';
 import { formDialog } from '../../ui/dialog.js';
 import { toast } from '../../ui/toast.js';
 import { coversUnit, leaseUnits } from '../../core/lease-spaces.js';
+import { isRental, spaceOwnerIds } from '../../core/space-use.js';
 import { leaseStatus, monthlyRent, effectiveEnd } from '../../core/leases.js';
 import { ACC } from '../../core/accounts.js';
 import { addDays } from '../../core/dates.js';
 import { incomeStatement, ownerStatement, propertyCash as financialCash } from '../../core/financials.js';
+import { readUseFields, useFields } from './use-register.js';
 
 // ---- Figures ------------------------------------------------------------------------
 
@@ -48,7 +50,7 @@ export function listWords(words) {
 
 export function propertyFigures(propertyId) {
   const today = app.today(propertyId);
-  const units = lookup.unitsOf(propertyId);
+  const units = lookup.unitsOf(propertyId).filter(isRental);
   const occ = occupancyMap();
   const ledger = app.ledger();
   let occupied = 0;
@@ -213,6 +215,7 @@ function unitsAdded(propertyId) {
 }
 
 export async function unitDialog(propertyId, unit = null) {
+  const property = app.store.get('properties', propertyId);
   const rent = moneyInput({ name: 'marketRent', cents: unit?.marketRent || 0 });
   let saved = null;
   await formDialog({
@@ -226,12 +229,23 @@ export async function unitDialog(propertyId, unit = null) {
       field('Bathrooms', textInput({ name: 'baths', type: 'number', min: 0, step: 0.5, value: unit?.baths ?? '' })),
       field('Size (sq ft)', textInput({ name: 'sqft', type: 'number', min: 0, step: 1, value: unit?.sqft ?? '' })),
       field('Description', textarea({ name: 'description', value: unit?.description || '', rows: 2 }), { span2: true }),
+      ...useFields(property, unit),
     ),
     onSubmit: (fd) => {
       const name = String(fd.get('name') || '').trim();
       const clash = lookup.unitsOf(propertyId).some((u) => u.id !== unit?.id && u.name.toLowerCase() === name.toLowerCase());
       if (clash) {
         toast(`This property already has a unit named ${name}.`, { type: 'error' });
+        return false;
+      }
+      const rights = readUseFields(fd);
+      if (rights.use === 'owner-occupied' && !spaceOwnerIds(property, rights).includes(rights.occupantOwnerId)) {
+        toast('Select an owner who may occupy this unit.', { type: 'error' });
+        return false;
+      }
+      if (unit && rights.use !== 'rental' && app.store.all('leases').some(lease =>
+        coversUnit(lease, unit.id) && leaseStatus(lease, app.today(lease.propertyId)) !== 'past')) {
+        toast('Resolve the current, scheduled or draft lease before changing this unit’s use.', { type: 'error' });
         return false;
       }
       saved = app.store.put('units', {
@@ -242,6 +256,8 @@ export async function unitDialog(propertyId, unit = null) {
         sqft: num(fd.get('sqft')),
         marketRent: rent.cents,
         description: String(fd.get('description') || '').trim(),
+        rights,
+        ...(rights.use !== 'rental' && unit?.listing?.listed ? { listing: { ...unit.listing, listed: false } } : {}),
       });
       if (!unit) unitsAdded(propertyId);
       toast(unit ? 'Unit saved' : `Unit ${name} added`);
@@ -329,6 +345,7 @@ export async function bulkUnitsDialog(propertyId) {
 
 /** List a unit for rent or update its listing. */
 export async function listingDialog(unit) {
+  if (!isRental(app.store.get('units', unit.id))) return;
   const l = unit.listing || {};
   const rent = moneyInput({ name: 'rent', cents: l.rent || unit.marketRent || 0 });
   let saved = null;

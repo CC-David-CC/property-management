@@ -5,6 +5,7 @@ import { pageHeader, field, textInput, select, moneyInput, emptyState } from '..
 import { navigate } from '../../ui/router.js';
 import { toast } from '../../ui/toast.js';
 import { propertyUnitFields } from '../common.js';
+import { isRental } from '../../core/space-use.js';
 import { personName } from '../../core/format.js';
 
 export function render(ctx) {
@@ -21,7 +22,8 @@ export function render(ctx) {
   const last = textInput({ name: 'lastName', value: a.lastName, autocomplete: 'family-name' });
   const email = textInput({ name: 'email', type: 'email', value: a.email, autocomplete: 'email' });
   const phone = textInput({ name: 'phone', type: 'tel', value: a.phone, autocomplete: 'tel' });
-  const place = propertyUnitFields({ propertyId: a.propertyId || '', unitId: a.unitId || '', unitEmpty: 'Any unit' });
+  const place = propertyUnitFields({ propertyId: a.propertyId || '', unitId: a.unitId || '', unitEmpty: 'Any unit',
+    unitFilter: unit => unit.id === a.unitId || isRental(unit) });
   const applied = textInput({ name: 'appliedOn', type: 'date', value: a.appliedOn || app.today() });
   const moveIn = textInput({ name: 'moveIn', type: 'date', value: a.moveIn || '' });
   const income = moneyInput({ name: 'income', cents: a.income || 0 });

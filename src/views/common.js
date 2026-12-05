@@ -14,6 +14,7 @@ import { formatDate } from '../core/dates.js';
 import { displayName, formatAddress, matches, personName, initials } from '../core/format.js';
 import { accountLabel, groupAccounts, bankAccounts } from '../core/accounts.js';
 import { leaseStatus, tenantName, unitLabel } from '../core/leases.js';
+import { spaceUse } from '../core/space-use.js';
 import { toCSV, downloadText } from '../core/csv.js';
 import { newId } from '../core/ids.js';
 
@@ -138,18 +139,18 @@ export function propertySelect({ name = 'propertyId', value = '', empty = 'Selec
   return select({ name, value, options: [...(empty !== null ? [{ value: '', label: empty }] : []), ...props.map((p) => ({ value: p.id, label: p.name }))], ...rest });
 }
 
-export function unitSelect({ name = 'unitId', propertyId, value = '', empty = 'Whole property', ...rest } = {}) {
-  const units = propertyId ? lookup.unitsOf(propertyId).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })) : [];
+export function unitSelect({ name = 'unitId', propertyId, value = '', empty = 'Whole property', filter = () => true, ...rest } = {}) {
+  const units = propertyId ? lookup.unitsOf(propertyId).filter(filter).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })) : [];
   return select({ name, value, options: [...(empty !== null ? [{ value: '', label: empty }] : []), ...units.map((u) => ({ value: u.id, label: u.name }))], ...rest });
 }
 
 /** A property select and a unit select that follows it. Returns { node, property, unit }. */
-export function propertyUnitFields({ propertyId = '', unitId = '', unitEmpty = 'Whole property', required = false, onChange } = {}) {
+export function propertyUnitFields({ propertyId = '', unitId = '', unitEmpty = 'Whole property', required = false, unitFilter, onChange } = {}) {
   const property = propertySelect({ value: propertyId, empty: required ? 'Select a property' : 'None' });
-  let unit = unitSelect({ propertyId, value: unitId, empty: unitEmpty });
+  let unit = unitSelect({ propertyId, value: unitId, empty: unitEmpty, filter: unitFilter });
   const unitField = field('Unit', unit);
   property.addEventListener('change', () => {
-    const next = unitSelect({ propertyId: property.value, value: '', empty: unitEmpty });
+    const next = unitSelect({ propertyId: property.value, value: '', empty: unitEmpty, filter: unitFilter });
     next.id = unit.id;
     unit.replaceWith(next);
     unit = next;
@@ -424,6 +425,8 @@ export const csvMoney = (c) => Number.isSafeInteger(c) ? centsToInput(c) : ((c |
 /** Occupancy status of a unit today: occupied, vacant, or listed. */
 export function unitStatus(unit) {
   if (occupancyMap().get(unit.id)) return 'occupied';
+  const use = spaceUse(unit);
+  if (use !== 'rental') return use;
   return unit.listing?.listed ? 'listed' : 'vacant';
 }
 

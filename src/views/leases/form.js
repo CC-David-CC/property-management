@@ -1,4 +1,6 @@
 import { leaseSpaceFields } from './spaces.js';
+import { leaseUnits } from '../../core/lease-spaces.js';
+import { isRental } from '../../core/space-use.js';
 /**
  * Create, edit, activate or renew a lease. One sectioned page: unit, term,
  * tenants, rent, other recurring charges, deposit and late fees.
@@ -57,11 +59,13 @@ export function render(ctx) {
   const startRent = existing ? rentSrc?.amount || 0 : renewing ? renewing.renewal?.offerRent || monthlyRent(renewing, today) : unitRent;
 
   // ---- Unit -------------------------------------------------------------------
+  const recordedSpaces = new Set(existing ? leaseUnits(existing) : []);
+  const availableSpace = space => isRental(space) || recordedSpaces.has(space.id);
   const property = propertySelect({ value: base.propertyId, empty: 'Select a property', required: true });
-  let unit = unitSelect({ propertyId: base.propertyId, value: base.unitId, empty: 'Select a unit', required: true });
+  let unit = unitSelect({ propertyId: base.propertyId, value: base.unitId, empty: 'Select a unit', required: true, filter: availableSpace });
   const unitField = field('Unit', unit, { required: true });
   const occupancyNote = h('div', { 'aria-live': 'polite' });
-  const scope = leaseSpaceFields(base, () => unit.value, () => { touch(); checkOccupancy(); });
+  const scope = leaseSpaceFields(base, () => unit.value, () => { touch(); checkOccupancy(); }, availableSpace);
   const unitChanged = () => {
     scope.refreshSpaces();
     touch();
@@ -79,19 +83,19 @@ export function render(ctx) {
       refreshTerm();
       if (!chargeStartTouched) chargeStart.value = postingStartFor();
     }
-    const next = unitSelect({ propertyId: property.value, value: '', empty: 'Select a unit', required: true });
+    const next = unitSelect({ propertyId: property.value, value: '', empty: 'Select a unit', required: true, filter: availableSpace });
     next.id = unit.id;
     unit.replaceWith(next);
     unit = next;
     unit.addEventListener('change', unitChanged);
     // Single-unit properties have one unit: pick it.
-    const units = lookup.unitsOf(property.value);
+    const units = lookup.unitsOf(property.value).filter(availableSpace);
     if (units.length === 1) unit.value = units[0].id;
     unitChanged();
   });
   unit.addEventListener('change', unitChanged);
   if (!existing && base.propertyId && !base.unitId) {
-    const units = lookup.unitsOf(base.propertyId);
+    const units = lookup.unitsOf(base.propertyId).filter(availableSpace);
     if (units.length === 1) unit.value = units[0].id;
   }
 
@@ -402,6 +406,11 @@ export function render(ctx) {
     if (current?.moveOut?.date && start.value > current.moveOut.date) return fail('The start date is after the recorded move-out.', start);
     if (renewing && start.value <= renewing.start) return fail('The renewal must start after the original lease starts.', start);
     const coverage = scope.fields();
+    const leaseDates = { ...current, draft, start: start.value, end: end.value, type: type.value };
+    if ([unit.value, ...coverage.additionalUnitIds].some(id => !isRental(lookup.unit(id))) &&
+        (!current || leaseStatus(leaseDates, today) !== 'past')) {
+      return fail('Select a rental unit. Owner-occupied and shared spaces cannot be leased.', unit);
+    }
     const changedSpaces = JSON.stringify(coverage.additionalUnitIds) !== JSON.stringify(current?.additionalUnitIds || []);
     const changesOccupancy = !live || changedSpaces || unit.value !== current?.unitId || start.value !== current?.start ||
       effectiveEnd({ ...current, type: type.value, end: end.value }) !== effectiveEnd(current || {});

@@ -18,6 +18,8 @@ export const STATUS_META = {
   occupied: { label: 'Occupied', tone: 'success' },
   vacant: { label: 'Vacant', tone: 'warning' },
   listed: { label: 'Listed', tone: 'info' },
+  'owner-occupied': { label: 'Owner-occupied', tone: 'neutral' },
+  shared: { label: 'Shared area', tone: 'neutral' },
   // Work orders and tasks
   new: { label: 'New', tone: 'info' },
   assigned: { label: 'Assigned', tone: 'accent' },

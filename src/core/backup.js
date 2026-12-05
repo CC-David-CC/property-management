@@ -7,6 +7,7 @@
  */
 import { overlappingLease } from './leases.js';
 import { scopeError } from './lease-spaces.js';
+import { validSpaceRights } from './space-use.js';
 import { isBalanced } from './ledger.js';
 import { isPropertyTimeZone } from './dates.js';
 import { COLLECTIONS, logicalName, physicalName } from './store.js';
@@ -55,6 +56,9 @@ export function validateBackup(data) {
     if (coll === 'properties') {
       const invalidZone = good.find(p => p.timeZone != null && !isPropertyTimeZone(p.timeZone));
       if (invalidZone) return { ok: false, error: `Property "${invalidZone.id}" has an invalid time zone.` };
+    }
+    if (coll === 'units' && good.some(unit => !validSpaceRights(unit.rights))) {
+      return { ok: false, error: 'A unit has an invalid use register entry.' };
     }
     if (coll === 'transactions') {
       const damaged = good.find((t) => !isCalendarDate(t.date) || !isBalanced(t) ||

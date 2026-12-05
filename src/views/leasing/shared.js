@@ -3,6 +3,7 @@
  * that take plain data are pure and unit tested.
  */
 import { leaseUnits } from '../../core/lease-spaces.js';
+import { isRental } from '../../core/space-use.js';
 import { addDays, diffDays } from '../../core/dates.js';
 import { daysLeft, effectiveEnd, leaseStatus, monthlyRent, renewalStatus } from '../../core/leases.js';
 
@@ -31,7 +32,7 @@ export function listingCandidates({ units, properties, leases, applicants = [], 
   const out = [];
   for (const unit of units) {
     const property = propsById.get(unit.propertyId);
-    if (!property || property.active === false) continue;
+    if (!property || property.active === false || !isRental(unit)) continue;
     const ls = byUnit.get(unit.id) || [];
     const active = ls.find((l) => leaseStatus(l, today) === 'active');
     const future = ls.find((l) => leaseStatus(l, today) === 'future');

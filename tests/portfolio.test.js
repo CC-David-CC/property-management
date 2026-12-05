@@ -3,6 +3,8 @@ import { newBook, openPortfolio, savePortfolio } from '../webos/project.js';
 import { summarizeBook } from '../src/core/portfolio.js';
 import { buildCharge } from '../src/core/ledger.js';
 import { ACC } from '../src/core/accounts.js';
+import { rentRoll, vacancy } from '../src/core/reports.js';
+import { computeIndex } from '../src/core/ledger.js';
 import { formatMoney } from '../src/core/money.js';
 
 const codec = {
@@ -21,6 +23,34 @@ function addLease(book, name, zone, amount) {
 }
 
 describe('property portfolios', () => {
+  it('retains mixed property use in the saved portfolio without counting it as vacant rentals', async () => {
+    const { books, activeId } = await openPortfolio(null, codec);
+    const store = books[0].store;
+    addLease(books[0], 'West', 'America/Los_Angeles', 100000);
+    store.patch('properties', 'house', { parcelReference: 'Register 8 / Lot 4', owners: [{ ownerId: 'owner', pct: 100 }] });
+    store.put('owners', { id: 'owner', name: 'Landholder' });
+    store.put('units', { id: 'office', name: 'Shop office', propertyId: 'house', rights: {
+      use: 'owner-occupied', occupantOwnerId: 'owner', governedBy: 'Landholder',
+    } });
+    store.put('units', { id: 'stairs', name: 'Stairs', propertyId: 'house', rights: {
+      use: 'shared', sharedWith: 'Tenants and owner', maintainedBy: 'Caretaker', governedBy: 'Building association',
+      recordReference: 'Access schedule 1',
+    } });
+    const serialized = await savePortfolio(books, activeId, codec);
+    const reopened = (await openPortfolio(serialized, codec)).books[0];
+    expect(reopened.store.get('properties', 'house').parcelReference).toBe('Register 8 / Lot 4');
+    expect(reopened.store.get('units', 'stairs').rights).toMatchObject({
+      sharedWith: 'Tenants and owner', maintainedBy: 'Caretaker', recordReference: 'Access schedule 1',
+    });
+    const now = new Date('2028-03-01T16:00:00Z');
+    expect(summarizeBook(reopened, now).rows[0]).toMatchObject({ units: 1, occupied: 1 });
+    const environment = { today: '2028-03-01', ledger: computeIndex(reopened.store.all('transactions')) };
+    expect(rentRoll(reopened.store, {}, environment).rows.map(row => row.unitId)).toEqual(['unit']);
+    expect(vacancy(reopened.store, {}, environment).rows).toEqual([]);
+    delete serialized.collections.units.find(unit => unit.id === 'stairs').rights.sharedWith;
+    await expect(openPortfolio(serialized, codec)).rejects.toThrow('invalid use register entry');
+  });
+
   it('initializes the default chart before the host watches a new book for edits', async () => {
     const {books}=await openPortfolio(null,codec);
     expect(books[0].store.get('accounts',ACC.rent)).toBeDefined();

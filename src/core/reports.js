@@ -7,6 +7,7 @@
  * Money is integer cents; dates are 'YYYY-MM-DD'.
  */
 import { coversUnit } from './lease-spaces.js';
+import { isRental } from './space-use.js';
 import { ACC } from './accounts.js';
 import { addDays, diffDays, localDate } from './dates.js';
 import { billStatus, leaseBalanceAsOf, leaseEffect } from './ledger.js';
@@ -54,6 +55,7 @@ export function rentRoll(store, { propertyIds = null, asOf = null } = {}, { toda
     const units = store.all('units').filter((u) => u.propertyId === p.id);
     for (const u of units) {
       const lease = leaseOn(leases, u.id, date);
+      if (!lease && !isRental(u)) continue;
       const billedHere = lease?.unitId === u.id;
       const info = billedHere ? ledger.lease(lease.id) : null;
       rows.push({
@@ -167,7 +169,7 @@ export function vacancy(store, { asOf = null, propertyIds = null } = {}, { today
   const leases = store.all('leases').filter((l) => !l.draft);
   const rows = [];
   for (const p of properties(store, propertyIds)) {
-    for (const u of store.all('units').filter((x) => x.propertyId === p.id)) {
+    for (const u of store.all('units').filter((x) => x.propertyId === p.id && isRental(x))) {
       if (leaseOn(leases, u.id, date)) continue;
       const mine = leases.filter((l) => coversUnit(l, u.id));
       const ended = mine

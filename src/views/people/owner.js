@@ -187,6 +187,7 @@ export function render(ctx) {
   function moreMenu(btn, o, props) {
     // Their money in and out stays in the books, so the owner must too.
     const hasMoney = store.all('transactions').some((t) => !t.voided && (t.ownerId === o.id || t.lines.some((l) => l.ownerId === o.id)));
+    const hasSpace = store.all('units').some(unit => unit.rights?.ownerId === o.id || unit.rights?.occupantOwnerId === o.id);
     openMenu(btn, [
       { label: 'Edit owner', icon: 'pencil', href: `#/owners/${o.id}/edit` },
       { label: 'Record contribution', icon: 'hand-coins', disabled: !props.length, run: () => tx().then((m) => m.ownerTransactionDialog({ kind: 'contribution', ownerId: o.id, propertyId: props[0]?.property.id })) },
@@ -196,8 +197,8 @@ export function render(ctx) {
         label: 'Delete owner',
         icon: 'trash',
         danger: true,
-        disabled: props.length > 0 || hasMoney,
-        description: props.length ? 'Remove them from their properties first' : hasMoney ? 'Has contributions or distributions in the books' : null,
+        disabled: props.length > 0 || hasMoney || hasSpace,
+        description: props.length ? 'Remove them from their properties first' : hasSpace ? 'Named in the use register' : hasMoney ? 'Has contributions or distributions in the books' : null,
         run: () => deleteWithUndo('owners', o, { title: `Delete ${displayName(o)}?`, label: 'Owner deleted', after: () => navigate('/owners') }),
       },
     ]);

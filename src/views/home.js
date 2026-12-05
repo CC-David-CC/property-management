@@ -14,6 +14,7 @@ import { daysLeft, leaseStatus, renewalStatus } from '../core/leases.js';
 import { occupancyStats, OPEN_WORK_ORDER, INCOMING_KINDS } from '../core/counts.js';
 import { agingFor } from '../core/reports.js';
 import { isOverdue, taskKindLabel } from '../core/status.js';
+import { isRental } from '../core/space-use.js';
 import { money } from './common.js';
 import { calendarItems } from './calendar.js';
 import { currentMember, relatedText } from './tasks/list.js';
@@ -368,7 +369,7 @@ function vacancyCard() {
   const store = app.store;
   const occ = occupancyMap();
   const today = app.today();
-  const vacant = store.all('units').filter((u) => store.get('properties', u.propertyId)?.active !== false && !occ.get(u.id));
+  const vacant = store.all('units').filter((u) => isRental(u) && store.get('properties', u.propertyId)?.active !== false && !occ.get(u.id));
   const listed = vacant.filter((u) => u.listing?.listed);
   const upcoming = new Map();
   for (const l of store.all('leases')) if (!l.draft && leaseStatus(l, today) === 'future') upcoming.set(l.unitId, l);

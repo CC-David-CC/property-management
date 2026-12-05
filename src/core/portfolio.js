@@ -3,6 +3,7 @@ import { propertyCalendar, today } from './dates.js';
 import { computeIndex } from './ledger.js';
 import { leaseUnits } from './lease-spaces.js';
 import { leaseStatus } from './leases.js';
+import { isRental } from './space-use.js';
 
 export function summarizeBook(book, now = new Date()) {
   const { store } = book;
@@ -33,7 +34,7 @@ export function summarizeBook(book, now = new Date()) {
   }
   for (const unit of store.all('units')) {
     const row = rows.get(unit.propertyId);
-    if (!row) continue;
+    if (!row || !isRental(unit)) continue;
     row.units++;
     if (occupied.has(unit.id)) row.occupied++;
   }

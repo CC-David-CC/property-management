@@ -10,17 +10,19 @@ import { toast } from '../../ui/toast.js';
 import { displayName } from '../../core/format.js';
 import { leaseStatus, monthlyRent, effectiveEnd, unitLeases } from '../../core/leases.js';
 import { leaseTypeLabel as typeLabel } from '../../core/settings.js';
+import { isRental } from '../../core/space-use.js';
 import { OPEN_WORK_ORDER } from '../../core/counts.js';
 import { money, balanceCell, date, kvList, notesCard, sectionEmpty, unitStatus } from '../common.js';
 import { attachmentsCard } from '../attachments.js';
 import { unitDialog, listingDialog, unlistUnit, tx, recordsUsing, listWords } from './shared.js';
+import { unitUseCard } from './use-register.js';
 
 export function render(ctx) {
   const store = app.store;
   const id = ctx.params.id;
   let title = 'Unit';
 
-  const body = ctx.live(draw, ['units', 'properties', 'leases', 'tenants', 'transactions', 'workOrders', 'vendors']);
+  const body = ctx.live(draw, ['units', 'properties', 'owners', 'leases', 'tenants', 'transactions', 'workOrders', 'vendors']);
 
   function draw() {
     const u = store.get('units', id);
@@ -41,7 +43,7 @@ export function render(ctx) {
         h('button.btn', { type: 'button', onClick: () => unitDialog(u.propertyId, u) }, icon('pencil', 16), 'Edit'),
         current
           ? h('button.btn.primary', { type: 'button', onClick: () => tx().then((m) => m.receivePaymentDialog({ leaseId: current.id })) }, icon('hand-coins', 16), 'Receive payment')
-          : h('a.btn.primary', { href: `#/leases/new?unitId=${u.id}` }, icon('plus', 16), 'New lease'),
+          : isRental(u) ? h('a.btn.primary', { href: `#/leases/new?unitId=${u.id}` }, icon('plus', 16), 'New lease') : null,
       ],
     });
 
@@ -55,13 +57,16 @@ export function render(ctx) {
           ['Bedrooms', u.beds ?? ''],
           ['Bathrooms', u.baths ?? ''],
           ['Size', u.sqft ? `${u.sqft.toLocaleString()} sq ft` : ''],
-          ['Market rent', money(u.marketRent || 0)],
+          ['Market rent', isRental(u) ? money(u.marketRent || 0) : ''],
           ['Description', u.description || ''],
         ]),
       ),
     );
 
-    return [header, h('div.detail', h('div.detail-main', currentCard(u, current, today), historyCard(u, today), maintenanceCard(u), attachmentsCard('units', u, { folder: `files/units/${u.id}` })), h('div.detail-aside', details, current ? null : listingCard(u), notesCard('units', u)))];
+    return [header, h('div.detail',
+      h('div.detail-main', unitUseCard(p, u, current), isRental(u) || current ? currentCard(u, current, today) : null,
+        historyCard(u, today), maintenanceCard(u), attachmentsCard('units', u, { folder: `files/units/${u.id}` })),
+      h('div.detail-aside', details, !current && isRental(u) ? listingCard(u) : null, notesCard('units', u)))];
   }
 
   function currentCard(u, lease, today) {
@@ -174,9 +179,9 @@ export function render(ctx) {
     const occupied = !!occupancyMap().get(u.id);
     openMenu(btn, [
       { label: 'Edit unit', icon: 'pencil', run: () => unitDialog(u.propertyId, u) },
-      { label: 'New lease', icon: 'file-signature', href: `#/leases/new?unitId=${u.id}` },
+      isRental(u) ? { label: 'New lease', icon: 'file-signature', href: `#/leases/new?unitId=${u.id}` } : null,
       { label: 'New work order', icon: 'wrench', href: `#/work-orders/new?propertyId=${u.propertyId}&unitId=${u.id}` },
-      occupied ? null : u.listing?.listed ? { label: 'Remove listing', icon: 'eye-off', run: () => unlistUnit(u) } : { label: 'List for rent', icon: 'megaphone', run: () => listingDialog(u) },
+      occupied || !isRental(u) ? null : u.listing?.listed ? { label: 'Remove listing', icon: 'eye-off', run: () => unlistUnit(u) } : { label: 'List for rent', icon: 'megaphone', run: () => listingDialog(u) },
       { separator: true },
       {
         label: 'Delete unit',

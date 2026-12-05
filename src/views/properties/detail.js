@@ -9,6 +9,7 @@ import { navigate, setQuery } from '../../ui/router.js';
 import { toast } from '../../ui/toast.js';
 import { formatAddress, displayName, pluralize } from '../../core/format.js';
 import { propertyTypeLabel, propertyGroup } from '../../core/settings.js';
+import { isRental, SPACE_USES, spaceUse } from '../../core/space-use.js';
 import { leaseStatus, monthlyRent, effectiveEnd } from '../../core/leases.js';
 import { kindLabel, txTotal } from '../../core/ledger.js';
 import { ACC } from '../../core/accounts.js';
@@ -18,10 +19,12 @@ import { isOverdue } from '../../core/status.js';
 import { money, moneyCell, balanceCell, date, kvList, notesCard, sectionEmpty, unitStatus } from '../common.js';
 import { attachmentsCard } from '../attachments.js';
 import { propertyFigures, propertyCash, incomeByAccount, upcomingEnds, occupancyBar, unitDialog, bulkUnitsDialog, listingDialog, unlistUnit, tx, recordsUsing, listWords } from './shared.js';
+import { useRegister } from './use-register.js';
 
 const TABS = [
   { id: 'summary', label: 'Summary' },
   { id: 'units', label: 'Units' },
+  { id: 'use', label: 'Use register' },
   { id: 'financials', label: 'Financials' },
   { id: 'leases', label: 'Leases' },
   { id: 'maintenance', label: 'Maintenance' },
@@ -80,7 +83,7 @@ export function render(ctx) {
         moreButton((btn) => moreMenu(btn, p)),
         h('a.btn.hide-mobile', { href: `#/properties/${p.id}/edit` }, icon('pencil', 16), 'Edit'),
         h('button.btn.hide-mobile', { type: 'button', onClick: () => tx().then((m) => m.receivePaymentDialog({})) }, icon('hand-coins', 16), 'Receive payment'),
-        h('a.btn.primary', { href: `#/leases/new?propertyId=${p.id}` }, icon('plus', 16), 'New lease'),
+        units.length && !units.some(isRental) ? null : h('a.btn.primary', { href: `#/leases/new?propertyId=${p.id}` }, icon('plus', 16), 'New lease'),
       ],
     });
     const counts = { units: units.length, leases: store.all('leases').filter((l) => l.propertyId === p.id).length };
@@ -98,6 +101,7 @@ export function render(ctx) {
 
   function renderTab(p, units) {
     if (tab === 'units') return unitsTab(p, units);
+    if (tab === 'use') return useRegister(p, units);
     if (tab === 'financials') return financialsTab(p);
     if (tab === 'leases') return leasesTab(p);
     if (tab === 'maintenance') return maintenanceTab(p);
@@ -131,6 +135,7 @@ export function render(ctx) {
         kvList([
           ['Type', `${propertyTypeLabel(p.type)} (${propertyGroup(p.type).toLowerCase()})`],
           ['Address', h('span', formatAddress(p.address) || 'No address')],
+          ['Land or parcel reference', p.parcelReference || ''],
           ['Year built', p.yearBuilt ? String(p.yearBuilt) : ''],
           ['Manager', lookup.member(p.managerId)?.name || h('span.subtle', 'No manager assigned')],
           ['Description', p.description || ''],
@@ -257,7 +262,7 @@ export function render(ctx) {
       { id: 'name', label: 'Unit', sort: (u) => u.name, render: (u) => h('a.primary-link', { href: `#/units/${u.id}` }, u.name) },
       { id: 'size', label: 'Beds / baths', render: (u) => [u.beds ?? '', u.baths ?? ''].some((x) => x !== '' && x !== null) ? `${u.beds ?? 0} bd / ${u.baths ?? 0} ba` : h('span.subtle', 'Not set') },
       { id: 'sqft', label: 'Sq ft', align: 'r', sort: (u) => u.sqft || 0, render: (u) => (u.sqft ? h('span.num', u.sqft.toLocaleString()) : '') },
-      { id: 'market', label: 'Market rent', align: 'r', sort: (u) => u.marketRent || 0, render: (u) => moneyCell(u.marketRent || 0, { zero: 'Not set' }) },
+      { id: 'market', label: 'Market rent', align: 'r', sort: (u) => isRental(u) ? u.marketRent || 0 : 0, render: (u) => isRental(u) ? moneyCell(u.marketRent || 0, { zero: 'Not set' }) : '' },
       { id: 'status', label: 'Status', sort: (u) => unitStatus(u), render: (u) => statusPill(unitStatus(u)) },
       { id: 'tenants', label: 'Tenants', render: (u) => (leaseOf(u) ? h('a', { href: `#/leases/${leaseOf(u).id}` }, lookup.tenantNames(leaseOf(u)) || 'No tenants') : h('span.subtle', 'None')) },
       { id: 'end', label: 'Lease end', sort: (u) => (leaseOf(u) ? effectiveEnd(leaseOf(u)) || leaseOf(u).end || '' : ''), render: (u) => (leaseOf(u) ? date(effectiveEnd(leaseOf(u)) || leaseOf(u).end) || h('span.subtle', 'Month-to-month') : '') },
@@ -282,10 +287,11 @@ export function render(ctx) {
           h(
             'a.mobile-row',
             { href: `#/units/${u.id}` },
-            h('div.grow', h('div.m-title', u.name), h('div.m-sub', leaseOf(u) ? lookup.tenantNames(leaseOf(u)) || 'Occupied' : `Market rent ${money(u.marketRent || 0)}`)),
+            h('div.grow', h('div.m-title', u.name), h('div.m-sub', leaseOf(u) ? lookup.tenantNames(leaseOf(u)) || 'Occupied' :
+              isRental(u) ? `Market rent ${money(u.marketRent || 0)}` : SPACE_USES[spaceUse(u)])),
             h('div.m-end', statusPill(unitStatus(u)), billedHere(u) && ledger.lease(leaseOf(u).id).balance > 0 ? h('span.num.owed', money(ledger.lease(leaseOf(u).id).balance)) : null),
           ),
-        empty: emptyState({ icon: 'door', title: 'No units yet', text: 'Add the units you rent out at this property.', headingLevel: 3, actions: [h('button.btn.primary', { type: 'button', onClick: () => unitDialog(p.id) }, icon('plus', 16), 'Add unit')] }),
+        empty: emptyState({ icon: 'door', title: 'No units yet', text: 'Add space at this property.', headingLevel: 3, actions: [h('button.btn.primary', { type: 'button', onClick: () => unitDialog(p.id) }, icon('plus', 16), 'Add unit')] }),
       }),
     );
   }
@@ -296,8 +302,8 @@ export function render(ctx) {
     openMenu(btn, [
       { label: 'Open unit', icon: 'door', href: `#/units/${u.id}` },
       { label: 'Edit unit', icon: 'pencil', run: () => unitDialog(p.id, u) },
-      { label: 'New lease', icon: 'file-signature', href: `#/leases/new?unitId=${u.id}` },
-      occupied ? null : u.listing?.listed ? { label: 'Remove listing', icon: 'eye-off', run: () => unlistUnit(u) } : { label: 'List for rent', icon: 'megaphone', run: () => listingDialog(u) },
+      isRental(u) ? { label: 'New lease', icon: 'file-signature', href: `#/leases/new?unitId=${u.id}` } : null,
+      occupied || !isRental(u) ? null : u.listing?.listed ? { label: 'Remove listing', icon: 'eye-off', run: () => unlistUnit(u) } : { label: 'List for rent', icon: 'megaphone', run: () => listingDialog(u) },
       { separator: true },
       {
         label: 'Delete unit',

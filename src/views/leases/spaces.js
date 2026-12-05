@@ -4,12 +4,12 @@ import { field, select } from '../../ui/components.js';
 import { personName } from '../../core/format.js';
 import { scopeError } from '../../core/lease-spaces.js';
 
-export function leaseSpaceFields(base, primary, changed) {
+export function leaseSpaceFields(base, primary, changed, availableSpace = () => true) {
   const extraRows = h('div.stack');
   const guaranteeRows = h('div.stack');
   const additional = [];
   const guarantees = [];
-  const units = app.store.all('units');
+  const units = app.store.all('units').filter(availableSpace);
   const parties = app.store.all('tenants');
   const option = id => ({ value: id, label: lookup.unitLabel(id) });
   const button = (label, handler) => h('button.btn.sm', { type: 'button', onClick: handler }, label);

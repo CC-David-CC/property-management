@@ -4,6 +4,7 @@
  */
 import { billStatus } from './ledger.js';
 import { isExpiring, occupancy, renewalStatus } from './leases.js';
+import { isRental } from './space-use.js';
 import { pluralize } from './format.js';
 
 export const OPEN_WORK_ORDER = new Set(['new', 'assigned', 'in-progress', 'waiting']);
@@ -39,7 +40,7 @@ export function navCounts(store, today, ledger) {
 
 /** Portfolio occupancy for today: { units, occupied, vacant, rate }. */
 export function occupancyStats(store, today, todayForProperty = () => today) {
-  const units = store.all('units').filter((u) => store.get('properties', u.propertyId)?.active !== false);
+  const units = store.all('units').filter((u) => isRental(u) && store.get('properties', u.propertyId)?.active !== false);
   const occupiedIds = occupancy(store.all('leases'), today, lease => todayForProperty(lease.propertyId));
   const occupied = units.filter((u) => occupiedIds.has(u.id)).length;
   return { units: units.length, occupied, vacant: units.length - occupied, rate: units.length ? occupied / units.length : 0 };

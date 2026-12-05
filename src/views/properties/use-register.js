@@ -87,7 +87,7 @@ function facts(property, unit, lease) {
 export function unitUseCard(property, unit, lease) {
   return h('section.card',
     h('div.card-head', h('h2.grow', 'Use and responsibilities')),
-    h('div.card-body', kvList(facts(property, unit, lease)
+    h('div.card-body', kvList([['Space reference', unit.id], ...facts(property, unit, lease)]
       .map(([label, value]) => [label, value || 'Not recorded']))));
 }
 

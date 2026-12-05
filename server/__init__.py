@@ -236,7 +236,11 @@ def dispatch(store, principal, request):
         key = (team, uuid(request['project']), book, job)
         if op == 'work-open':
             revision, title, status, completed = db.execute('SELECT * FROM webos_property.open_work(%s,%s,%s,%s)', key).fetchone()
-            return {'revision': revision, 'title': title, 'status': status, 'completedOn': completed}
+            details, = db.execute('SELECT webos_property.vacant_work_details(%s,%s,%s,%s)', key).fetchone()
+            result = {'revision': revision, 'title': title, 'status': status, 'completedOn': completed}
+            if details:
+                result['inspection'] = details
+            return result
         day = request['date']
         if not isinstance(day, str) or date.fromisoformat(day).isoformat() != day:
             raise Denied('Expected a calendar date')

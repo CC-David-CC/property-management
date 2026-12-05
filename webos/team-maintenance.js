@@ -258,6 +258,10 @@ export async function installTeamMaintenance(studio, context, signal, projectSto
       const task = await request('work-open',key);
       body.replaceChildren(element('h3',task.title || job),element('p','Status: '+task.status),
         element('p','Accepted revision: '+task.revision));
+      if (task.inspection) {
+        body.append(element('p', task.inspection.place + ' · ' + task.inspection.date),
+          element('p', task.inspection.observation));
+      }
       if (['assigned','new','waiting','in-progress'].includes(task.status)) {
         const day = element('input');
         day.type = 'date';

@@ -326,6 +326,19 @@ LANGUAGE sql IMMUTABLE SET search_path=pg_catalog AS $$
         THEN ''''||value ELSE coalesce(value,'') END,'"','""')||'"'
 $$;
 
+CREATE FUNCTION webos_property.vacant_work_details(team uuid,target uuid,book_id text,job text) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+DECLARE who text:=webos_teams.actor('read'); details jsonb;
+BEGIN
+    SELECT jsonb_build_object('place',c.place,'date',c.day,'observation',a->>'notes') INTO details
+    FROM webos_property.vacant_check c JOIN webos_property.vacant_receipt r USING(visit)
+    CROSS JOIN LATERAL jsonb_array_elements(r.areas) a
+    WHERE (c.business,c.project,c.book,c.visit::text,c.technician)=(team,target,book_id,job,who)
+        AND a->>'name'=r.follow_up;
+    IF FOUND THEN PERFORM webos_property.assigned_work_book(team,target,book_id,job); END IF;
+    RETURN details;
+END $$;
+
 CREATE FUNCTION webos_property.vacant_offer(assignment uuid) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
 DECLARE c webos_property.vacant_check; r webos_property.vacant_receipt; envelope uuid; content bytea;
@@ -375,8 +388,10 @@ REVOKE ALL ON FUNCTION webos_property.vacant_places(jsonb),webos_property.vacant
     webos_property.vacant_row(webos_property.vacant_check,jsonb),webos_property.vacant_csv_cell(text),
     webos_property.vacant_options(uuid,uuid,text),webos_property.vacant_bind(uuid,uuid,text,text,text,uuid,text,text),
     webos_property.vacant_view(boolean),webos_property.vacant_open(uuid),
-    webos_property.vacant_submit(uuid,uuid,text,text,jsonb,text),webos_property.vacant_offer(uuid) FROM PUBLIC;
+    webos_property.vacant_submit(uuid,uuid,text,text,jsonb,text),webos_property.vacant_offer(uuid),
+    webos_property.vacant_work_details(uuid,uuid,text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION webos_property.vacant_options(uuid,uuid,text),webos_property.vacant_bind(uuid,uuid,text,text,text,uuid,text,text),
     webos_property.vacant_view(boolean),webos_property.vacant_open(uuid),
-    webos_property.vacant_submit(uuid,uuid,text,text,jsonb,text),webos_property.vacant_offer(uuid) TO :"files_role";
+    webos_property.vacant_submit(uuid,uuid,text,text,jsonb,text),webos_property.vacant_offer(uuid),
+    webos_property.vacant_work_details(uuid,uuid,text,text) TO :"files_role";
 COMMIT;

@@ -24,8 +24,14 @@ const FILTERS = [
 ];
 
 /** Status menu items for a work order (used on cards and the detail page). */
+export function workOrderStatuses(w) {
+  if (!w.repairTicket) return WORK_ORDER_STATUSES;
+  const finished = ['completed', 'closed'];
+  return WORK_ORDER_STATUSES.filter(s => finished.includes(s) === finished.includes(w.status));
+}
+
 export function statusMenuItems(w) {
-  return WORK_ORDER_STATUSES.map((s) => ({
+  return workOrderStatuses(w).map((s) => ({
     label: statusLabel(s),
     checked: w.status === s,
     run: () => setStatus(w, s),
@@ -34,6 +40,10 @@ export function statusMenuItems(w) {
 
 export function setStatus(w, status) {
   if (w.status === status) return;
+  if (!workOrderStatuses(w).includes(status)) {
+    toast('Accept the result in Resident repairs to complete this work order.');
+    return;
+  }
   const before = { status: w.status, completedOn: w.completedOn || null };
   const changes = { status };
   if (['completed', 'closed'].includes(status) && !w.completedOn) changes.completedOn = app.today();

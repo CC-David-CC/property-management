@@ -16,6 +16,8 @@ export function mount(host) {
     studio.ready.then(async () => {
       const context = await host.storage.workspaceFileContext();
       if (controller.signal.aborted || !context.valid()) return;
+      const {installResidentRepairs} = await import('./resident-repairs.mjs');
+      installResidentRepairs(studio, context, controller.signal, 'property');
       const {installTeamMaintenance} = await import('./native/team-maintenance.mjs');
       await installTeamMaintenance(studio, context, controller.signal, projectStore, accountingStore);
     }).catch(error => {

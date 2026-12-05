@@ -35,7 +35,7 @@ export function render(ctx) {
       statusLabel(w.status),
       icon('chevron-down', 15),
     );
-    const primary = !done
+    const primary = !done && !w.repairTicket
       ? h('button.btn.primary', { type: 'button', onClick: () => setStatus(w, 'completed') }, icon('check', 16), 'Mark complete')
       : !bills.length && w.vendorId
         ? h('button.btn.primary', { type: 'button', onClick: () => createBill(w) }, icon('receipt', 16), 'Create bill')
@@ -47,7 +47,7 @@ export function render(ctx) {
         vendor && primaryEmail(vendor) ? { label: 'Email vendor', icon: 'mail', run: () => emailVendor(w) } : null,
         { label: 'Print work order', icon: 'printer', run: () => printWorkOrder(w) },
         { separator: true },
-        { label: 'Delete', icon: 'trash', danger: true, run: () => deleteWithUndo('workOrders', w, { title: `Delete WO-${w.number}?`, message: 'The work order, its notes and file links will be removed.', label: 'Work order deleted', after: () => navigate('/work-orders') }) },
+        !w.repairTicket ? { label: 'Delete', icon: 'trash', danger: true, run: () => deleteWithUndo('workOrders', w, { title: `Delete WO-${w.number}?`, message: 'The work order, its notes and file links will be removed.', label: 'Work order deleted', after: () => navigate('/work-orders') }) } : null,
       ]),
     );
 
@@ -59,9 +59,11 @@ export function render(ctx) {
         body: h(
           'div.stack',
           w.description ? h('p.pre-wrap', w.description) : h('p.subtle', 'No description.'),
+          w.repairTicket && !done ? h('p.subtle', 'Accept the result in Resident repairs to complete this work order.') : null,
           kvList([
             ['Unit', w.unitId ? h('a', { href: `#/units/${w.unitId}` }, lookup.unitLabel(w.unitId)) : lookup.property(w.propertyId) ? h('a', { href: `#/properties/${w.propertyId}` }, lookup.property(w.propertyId).name) : null],
             ['Requested by', w.requestedBy ? tenantLink(w.requestedBy) : null],
+            ['Resident repair ticket', w.repairTicket ? h('span', w.repairTicket) : null],
             ['Entry', h('span', ENTRY_LABEL[w.entry || 'allowed'], w.entryNotes ? h('span.subtle', ` · ${w.entryNotes}`) : null)],
             ['From task', task ? h('a', { href: `#/tasks/${task.id}` }, task.title) : null],
           ]),

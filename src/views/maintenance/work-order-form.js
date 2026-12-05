@@ -7,9 +7,10 @@ import { navigate } from '../../ui/router.js';
 import { toast } from '../../ui/toast.js';
 import { money, propertyUnitFields, vendorSelect, memberSelect } from '../common.js';
 import { tenantName } from '../../core/leases.js';
-import { statusLabel, PRIORITIES, WORK_ORDER_STATUSES } from '../../core/status.js';
+import { statusLabel, PRIORITIES } from '../../core/status.js';
 import { addDays } from '../../core/dates.js';
 import { ENTRY_LABEL, workOrderTotal } from './shared.js';
+import { workOrderStatuses } from './work-orders.js';
 
 export function render(ctx) {
   const store = app.store;
@@ -59,7 +60,7 @@ export function render(ctx) {
   const assignee = memberSelect({ value: draft.assigneeId || '' });
   const priority = segmented({ label: 'Priority', value: draft.priority || 'normal', items: PRIORITIES.map((p) => ({ value: p, label: statusLabel(p) })), onChange: (v) => (draft.priority = v) });
   const due = textInput({ type: 'date', value: draft.dueDate || '' });
-  const status = select({ value: draft.status, options: WORK_ORDER_STATUSES.map((s) => ({ value: s, label: statusLabel(s) })) });
+  const status = select({ value: draft.status, options: workOrderStatuses(draft).map((s) => ({ value: s, label: statusLabel(s) })) });
   const entry = select({ value: draft.entry || 'allowed', options: Object.entries(ENTRY_LABEL).map(([value, label]) => ({ value, label })) });
   const entryNotes = textInput({ value: draft.entryNotes || '', placeholder: 'e.g. Dog in unit, key in lockbox 4' });
 

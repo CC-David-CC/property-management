@@ -7,7 +7,7 @@ const accountingStore = createAppProjectStore({resource:'accounting', name:'Acco
 export function mount(host) {
   const studio = mountBinaryStudio(host, {
     name:manifest.name, extension:manifest.extension, openExtensions:[manifest.extension],
-    browserSession:true, scopedStorage:true, projectStore,
+    browserSession:true, scopedStorage:true, projectStore, branchApp:manifest.id,
   });
   if (host.session().public.kind === 'registered') {
     const controller = new AbortController();

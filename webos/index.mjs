@@ -18,6 +18,8 @@ export function mount(host) {
       if (controller.signal.aborted || !context.valid()) return;
       const {installResidentRepairs} = await import('./resident-repairs.mjs');
       installResidentRepairs(studio, context, controller.signal, 'property');
+      const {installVacantProperty} = await import('./vacant-property.mjs');
+      installVacantProperty(studio, context, controller.signal, true);
       const {installTeamMaintenance} = await import('./native/team-maintenance.mjs');
       await installTeamMaintenance(studio, context, controller.signal, projectStore, accountingStore);
     }).catch(error => {

@@ -1,0 +1,382 @@
+BEGIN;
+
+CREATE TABLE webos_property.vacant_check (
+    visit uuid PRIMARY KEY,
+    business uuid NOT NULL REFERENCES webos_teams.business,
+    project uuid NOT NULL,
+    manager text NOT NULL REFERENCES webos_identity.subject,
+    item uuid NOT NULL,
+    book text NOT NULL,
+    inspection text NOT NULL,
+    property text NOT NULL,
+    unit text,
+    place text NOT NULL,
+    day date NOT NULL,
+    worker text NOT NULL REFERENCES webos_identity.subject,
+    technician text NOT NULL REFERENCES webos_identity.subject,
+    recipient text NOT NULL REFERENCES webos_identity.subject,
+    scheduled bigint NOT NULL REFERENCES webos_exchange.file_revision,
+    UNIQUE(manager,item,book,inspection)
+);
+CREATE TABLE webos_property.vacant_receipt (
+    visit uuid PRIMARY KEY REFERENCES webos_property.vacant_check,
+    request_id uuid NOT NULL UNIQUE,
+    submitted jsonb NOT NULL,
+    inspected bigint NOT NULL REFERENCES webos_exchange.file_revision,
+    accepted bigint NOT NULL UNIQUE REFERENCES webos_exchange.file_revision,
+    field_accepted bigint NOT NULL UNIQUE REFERENCES webos_exchange.file_revision,
+    previous jsonb,
+    areas jsonb NOT NULL,
+    follow_up text,
+    work_number bigint,
+    offer uuid UNIQUE REFERENCES webos_exchange.offer
+);
+ALTER TABLE webos_property.vacant_check ENABLE ROW LEVEL SECURITY;
+ALTER TABLE webos_property.vacant_receipt ENABLE ROW LEVEL SECURITY;
+
+CREATE FUNCTION webos_property.vacant_places(doc jsonb)
+RETURNS TABLE(book text, path text[], lists jsonb, inspection jsonb, slot text, place text)
+LANGUAGE sql IMMUTABLE SET search_path=pg_catalog AS $$
+    WITH books AS (
+        SELECT 'main'::text AS key, ARRAY['collections'] AS path, doc->'collections' AS lists
+        WHERE doc->>'format'='property-management-backup'
+        UNION ALL
+        SELECT b->>'id',ARRAY['books',(n-1)::text,'backup','collections'],b#>'{backup,collections}'
+        FROM jsonb_array_elements(coalesce(doc->'books','[]')) WITH ORDINALITY AS p(b,n)
+        WHERE doc->>'format'='property-management-portfolio'
+    )
+    SELECT b.key,b.path,b.lists,i,(n-1)::text,
+        coalesce(p->>'name','')||' · '||coalesce(u->>'name','Common areas')
+    FROM books b
+    CROSS JOIN LATERAL jsonb_array_elements(coalesce(b.lists->'inspections','[]')) WITH ORDINALITY AS e(i,n)
+    JOIN LATERAL jsonb_array_elements(coalesce(b.lists->'properties','[]')) p ON p->>'id'=i->>'propertyId'
+    LEFT JOIN LATERAL jsonb_array_elements(coalesce(b.lists->'units','[]')) u
+        ON (u->>'id',u->>'propertyId')=(i->>'unitId',i->>'propertyId')
+    WHERE nullif(i->>'unitId','') IS NULL OR u IS NOT NULL
+$$;
+
+CREATE FUNCTION webos_property.vacant_previous(lists jsonb, inspected jsonb) RETURNS jsonb
+LANGUAGE sql IMMUTABLE SET search_path=pg_catalog AS $$
+    SELECT jsonb_build_object('id',i->>'id','date',i->>'date','areas',coalesce(i->'areas','[]'))
+    FROM jsonb_array_elements(coalesce(lists->'inspections','[]')) i
+    WHERE i->>'status'='completed' AND i->>'id'<>inspected->>'id'
+        AND i->>'propertyId'=inspected->>'propertyId'
+        AND nullif(i->>'unitId','') IS NOT DISTINCT FROM nullif(inspected->>'unitId','')
+        AND (i->>'date',CASE i->>'type' WHEN 'move-out' THEN 0 WHEN 'move-in' THEN 2 ELSE 1 END,
+             coalesce(i->>'createdAt',''),i->>'id') <
+            (inspected->>'date',1,coalesce(inspected->>'createdAt',''),inspected->>'id')
+    ORDER BY i->>'date' DESC,CASE i->>'type' WHEN 'move-out' THEN 0 WHEN 'move-in' THEN 2 ELSE 1 END DESC,
+        coalesce(i->>'createdAt','') DESC,i->>'id' DESC LIMIT 1
+$$;
+
+CREATE FUNCTION webos_property.vacant_entry(who text,item_id uuid) RETURNS webos_property.current_work_book
+LANGUAGE plpgsql SET search_path=pg_catalog AS $$
+DECLARE entry webos_property.current_work_book;
+BEGIN
+    IF NOT webos_files.app_available_to('property-management',who) THEN
+        RAISE EXCEPTION 'Property Management is unavailable for this project' USING ERRCODE='42501'; END IF;
+    PERFORM webos_property.require_native_access(who);
+    SELECT * INTO entry FROM webos_property.current_work_book b WHERE (b.subject,b.id,b.catalog)=(who,item_id,true);
+    IF NOT FOUND THEN RAISE EXCEPTION 'Saved Property Management project unavailable' USING ERRCODE='WF404'; END IF;
+    RETURN entry;
+END $$;
+
+-- Resolve only a manager's own still-actionable Field Service visits. The
+-- worker write separately checks Field Service's delegated command authority.
+CREATE FUNCTION webos_property.vacant_visit_choices(who text,team uuid) RETURNS SETOF jsonb
+LANGUAGE plpgsql SET search_path=pg_catalog SET jit=off AS $$
+BEGIN
+    RETURN QUERY
+    SELECT jsonb_build_object('id',a.id,'date',v.scheduled,'title',v.title,'worker',a.worker,'workerName',u.username)
+    FROM webos_field_service.visit_target t
+    JOIN webos_field_service.visit_assignment a ON a.target=t.id
+    JOIN webos_identity.account u ON u.subject=a.worker AND NOT u.disabled
+    JOIN webos_teams.project p ON (p.business,p.project,p.owner_subject,p.item)=(a.business,a.project,who,t.item)
+    JOIN webos_teams.project_grant g ON (g.business,g.project,g.subject,g.command)=(a.business,a.project,a.worker,'field-service.complete-visit')
+    JOIN webos_field_service.active_project e ON (e.subject,e.id)=(who,t.item) AND e.catalog
+    CROSS JOIN LATERAL webos_field_service.saved_visits(webos_field_service.read_fields(e.subject,e.id,e.ordinal)) v
+    WHERE t.owner_subject=who AND a.business=team AND (t.branch,t.job,t.visit)=(v.branch,v.job,v.visit)
+        AND v.ready AND v.schedule_digest=a.schedule_digest AND a.revoked_at IS NULL AND a.expires_at>clock_timestamp()
+        AND webos_files.app_available_to('field-service',who)
+        AND NOT EXISTS(SELECT FROM webos_property.vacant_check c WHERE c.visit=a.id)
+    ORDER BY v.scheduled,v.title,a.id;
+END $$;
+
+CREATE FUNCTION webos_property.vacant_options(team uuid,item_id uuid,expected text) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+DECLARE who text:=webos_teams.manager(team); entry webos_property.current_work_book:=webos_property.vacant_entry(who,item_id);
+BEGIN
+    IF expected IS DISTINCT FROM entry.id::text||'.'||entry.ordinal THEN
+        RAISE EXCEPTION 'Refresh the saved Property Management project' USING ERRCODE='WF409'; END IF;
+    RETURN jsonb_build_object(
+        'inspections',coalesce((SELECT jsonb_agg(jsonb_build_object('book',p.book,'id',p.inspection->>'id',
+            'date',p.inspection->>'date','place',p.place) ORDER BY p.inspection->>'date',p.place,p.book,p.slot)
+            FROM webos_property.vacant_places(webos_property.work_document(entry)) p
+            WHERE (p.inspection->>'type',p.inspection->>'status')=('routine','scheduled')
+                AND jsonb_array_length(coalesce(p.inspection->'areas','[]')) BETWEEN 1 AND 100
+                AND NOT EXISTS(SELECT FROM webos_property.vacant_check c WHERE (c.manager,c.item,c.book,c.inspection)=
+                    (who,item_id,p.book,p.inspection->>'id'))),'[]'),
+        'visits',coalesce((SELECT jsonb_agg(v) FROM webos_property.vacant_visit_choices(who,team) v),'[]'),
+        'technicians',coalesce((SELECT jsonb_agg(jsonb_build_object('id',a.subject,'name',a.username) ORDER BY a.username)
+            FROM webos_teams.member m JOIN webos_identity.account a ON a.subject=m.subject AND NOT a.disabled
+            WHERE (m.business,m.role)=(team,'worker')),'[]'));
+END $$;
+
+CREATE FUNCTION webos_property.vacant_bind(team uuid,item_id uuid,expected text,book_id text,inspection_id text,
+    assignment uuid,tech text,owner_id text) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+DECLARE who text; entry webos_property.current_work_book; c webos_property.vacant_check;
+    chosen jsonb; row_data record; doc jsonb; binding uuid;
+BEGIN
+    PERFORM pg_advisory_xact_lock(4831,0);
+    who:=webos_teams.manager(team);
+    SELECT * INTO c FROM webos_property.vacant_check WHERE visit=assignment;
+    IF FOUND THEN
+        IF (c.business,c.manager,c.item,c.book,c.inspection,c.technician,c.recipient) IS DISTINCT FROM
+            (team,who,item_id,book_id,inspection_id,tech,owner_id) THEN
+            RAISE EXCEPTION 'Visit already reserved' USING ERRCODE='WF409'; END IF;
+        RETURN jsonb_build_object('visit',assignment);
+    END IF;
+    entry:=webos_property.vacant_entry(who,item_id);
+    binding:=webos_teams.bind_app_project(team,item_id,expected,'property-management/1-json-1');
+    doc:=webos_property.work_document(entry);
+    SELECT * INTO row_data FROM webos_property.vacant_places(doc) p
+        WHERE p.book=book_id AND p.inspection->>'id'=inspection_id;
+    IF NOT FOUND OR (row_data.inspection->>'type',row_data.inspection->>'status') IS DISTINCT FROM ('routine','scheduled')
+        OR NOT (jsonb_array_length(coalesce(row_data.inspection->'areas','[]')) BETWEEN 1 AND 100) THEN
+        RAISE EXCEPTION 'Schedule a routine inspection with areas first' USING ERRCODE='WF409'; END IF;
+    IF EXISTS(SELECT FROM webos_property.vacant_check t WHERE (t.manager,t.item,t.book,t.inspection)=
+        (who,item_id,book_id,inspection_id)) THEN
+        RAISE EXCEPTION 'This routine inspection already has a visit' USING ERRCODE='WF409'; END IF;
+    SELECT v INTO chosen FROM webos_property.vacant_visit_choices(who,team) v WHERE v->>'id'=assignment::text;
+    IF NOT FOUND OR chosen->>'date' IS DISTINCT FROM row_data.inspection->>'date' THEN
+        RAISE EXCEPTION 'Choose a current signed Field Service visit on the inspection date' USING ERRCODE='WF409'; END IF;
+    PERFORM FROM webos_identity.account a WHERE a.subject=owner_id AND NOT a.disabled AND a.subject<>who FOR SHARE;
+    IF NOT FOUND THEN RAISE EXCEPTION 'Choose an available owner account' USING ERRCODE='42501'; END IF;
+    PERFORM FROM webos_identity.account a WHERE a.subject=tech AND NOT a.disabled FOR SHARE;
+    IF NOT FOUND THEN RAISE EXCEPTION 'Choose an available team member for follow-up' USING ERRCODE='42501'; END IF;
+    INSERT INTO webos_property.project_identity VALUES(team,binding,(doc->>'projectId')::uuid) ON CONFLICT DO NOTHING;
+    PERFORM webos_property.check_identity(team,binding,doc);
+    PERFORM webos_teams.set_grant(team,binding,tech,'property-management.complete-work-order',true);
+    INSERT INTO webos_property.vacant_check VALUES(assignment,team,binding,who,item_id,book_id,inspection_id,
+        row_data.inspection->>'propertyId',nullif(row_data.inspection->>'unitId',''),row_data.place,
+        (row_data.inspection->>'date')::date,chosen->>'worker',tech,owner_id,webos_exchange.reference(who,item_id,entry.ordinal));
+    RETURN jsonb_build_object('visit',assignment);
+END $$;
+
+CREATE FUNCTION webos_property.vacant_row(c webos_property.vacant_check,doc jsonb)
+RETURNS TABLE(path text[], lists jsonb, inspection jsonb, slot text)
+LANGUAGE plpgsql SET search_path=pg_catalog AS $$
+BEGIN
+    PERFORM webos_property.check_identity(c.business,c.project,doc);
+    RETURN QUERY SELECT p.path,p.lists,p.inspection,p.slot FROM webos_property.vacant_places(doc) p
+    WHERE p.book=c.book AND (p.inspection->>'id',p.inspection->>'propertyId',p.inspection->>'date')=
+        (c.inspection,c.property,c.day::text)
+        AND nullif(p.inspection->>'unitId','') IS NOT DISTINCT FROM c.unit
+        AND (p.inspection->>'type',p.inspection->>'status')=('routine','scheduled')
+        AND jsonb_array_length(coalesce(p.inspection->'areas','[]')) BETWEEN 1 AND 100;
+    IF NOT FOUND THEN RAISE EXCEPTION 'The scheduled inspection changed. Ask the manager to review it.' USING ERRCODE='WF409'; END IF;
+END $$;
+
+CREATE FUNCTION webos_property.vacant_view(show_manager boolean) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+DECLARE who text:=webos_teams.actor('read'); visits jsonb:='[]';
+BEGIN
+    IF NOT show_manager THEN visits:=webos_field_service.my_visits(); END IF;
+    RETURN jsonb_build_object(
+        'businesses',CASE WHEN show_manager THEN coalesce((SELECT jsonb_agg(jsonb_build_object('id',m.id,'name',m.name))
+            FROM webos_teams.my_businesses() m WHERE m.role='manager'),'[]') ELSE '[]'::jsonb END,
+        'checks',coalesce((SELECT jsonb_agg(jsonb_build_object('id',c.visit,'place',c.place,'date',c.day,
+            'worker',u.username,'technician',t.username,'recipient',CASE WHEN show_manager THEN recipient.username END,
+            'propertyItem',CASE WHEN show_manager THEN c.item END,
+            'propertyRevision',CASE WHEN r.accepted IS NOT NULL THEN f.item::text||'.'||f.ordinal END,
+            'assigned',r.work_number,'offer',CASE WHEN show_manager THEN r.offer END)
+            ORDER BY c.day DESC,c.place,c.visit)
+            FROM webos_property.vacant_check c JOIN webos_identity.account u ON u.subject=c.worker
+            JOIN webos_identity.account t ON t.subject=c.technician
+            JOIN webos_identity.account recipient ON recipient.subject=c.recipient
+            LEFT JOIN webos_property.vacant_receipt r USING(visit)
+            LEFT JOIN webos_exchange.file_revision f ON f.revision=r.accepted
+            WHERE CASE WHEN show_manager THEN c.manager=who AND EXISTS(SELECT FROM webos_teams.member m
+                WHERE (m.business,m.subject,m.role)=(c.business,who,'manager'))
+                ELSE c.worker=who AND EXISTS(SELECT FROM jsonb_array_elements(visits) v WHERE v->>'assignment'=c.visit::text) END),'[]'));
+END $$;
+
+CREATE FUNCTION webos_property.vacant_open(assignment uuid) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+DECLARE who text:=webos_teams.actor('read'); c webos_property.vacant_check; v jsonb; r webos_property.vacant_receipt;
+    entry webos_property.current_work_book; seen record; comparison jsonb; areas jsonb; expected text; tech text;
+BEGIN
+    SELECT * INTO c FROM webos_property.vacant_check WHERE visit=assignment AND worker=who;
+    IF NOT FOUND THEN RAISE EXCEPTION 'Assigned inspection required' USING ERRCODE='42501'; END IF;
+    SELECT x INTO v FROM jsonb_array_elements(webos_field_service.my_visits()) x WHERE x->>'assignment'=assignment::text;
+    IF NOT FOUND THEN RAISE EXCEPTION 'Assigned inspection required' USING ERRCODE='42501'; END IF;
+    SELECT username INTO STRICT tech FROM webos_identity.account WHERE subject=c.technician;
+    SELECT * INTO r FROM webos_property.vacant_receipt WHERE visit=assignment;
+    IF FOUND THEN
+        comparison:=r.previous; areas:=r.areas;
+        SELECT f.item::text||'.'||f.ordinal INTO STRICT expected FROM webos_exchange.file_revision f WHERE f.revision=r.accepted;
+    ELSE
+        entry:=webos_property.vacant_entry(c.manager,c.item);
+        SELECT * INTO STRICT seen FROM webos_property.vacant_row(c,webos_property.work_document(entry));
+        comparison:=webos_property.vacant_previous(seen.lists,seen.inspection);
+        areas:=seen.inspection->'areas';
+        expected:=entry.id::text||'.'||entry.ordinal;
+    END IF;
+    RETURN jsonb_build_object('id',assignment,'place',c.place,'date',c.day,'technician',tech,'current',areas,
+        'previous',comparison,'revision',expected,'fieldRevision',v->>'revision','completed',r.visit IS NOT NULL,'assigned',r.work_number);
+END $$;
+
+CREATE FUNCTION webos_property.vacant_submit(assignment uuid,nonce uuid,expected text,field_expected text,
+    entered jsonb,follow_up text) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+DECLARE who text; c webos_property.vacant_check; r webos_property.vacant_receipt; entry webos_property.current_work_book;
+    seen record; doc jsonb; comparison jsonb; areas jsonb; issue jsonb; work jsonb; report jsonb;
+    input jsonb:=jsonb_build_array(expected,field_expected,entered,follow_up);
+    spec webos_files.project_codec; payload bytea; length bigint; edition bigint; number bigint;
+    actual timestamptz; stamp text; inspected bigint; signed_field bigint; next_ref bigint; field_receipt jsonb;
+BEGIN
+    PERFORM pg_advisory_xact_lock(4831,0);
+    who:=webos_teams.actor('replace');
+    SELECT * INTO c FROM webos_property.vacant_check WHERE visit=assignment AND worker=who;
+    IF NOT FOUND THEN RAISE EXCEPTION 'Assigned inspection required' USING ERRCODE='42501'; END IF;
+    SELECT * INTO r FROM webos_property.vacant_receipt WHERE visit=assignment;
+    IF FOUND THEN
+        IF (r.request_id,r.submitted) IS DISTINCT FROM (nonce,input) THEN
+            RAISE EXCEPTION 'This inspection already has a signed result' USING ERRCODE='WF409'; END IF;
+        PERFORM webos_field_service.complete_visit(c.business,assignment,nonce,field_expected);
+        RETURN webos_property.vacant_open(assignment);
+    END IF;
+    IF nonce IS NULL OR jsonb_typeof(entered) IS DISTINCT FROM 'array' THEN
+        RAISE EXCEPTION 'An inspection result and request ID are required' USING ERRCODE='22023'; END IF;
+    PERFORM FROM webos_files.home h
+    JOIN webos_files.home_permission hp ON (hp.subject,hp.operation,hp.allowed)=(h.subject,'replace',true)
+    WHERE h.subject=c.manager AND h.enabled AND h.state='ready' FOR SHARE OF h,hp;
+    IF NOT FOUND THEN RAISE EXCEPTION 'Property Management project is unavailable' USING ERRCODE='42501'; END IF;
+    entry:=webos_property.vacant_entry(c.manager,c.item);
+    IF expected IS DISTINCT FROM entry.id::text||'.'||entry.ordinal THEN
+        RAISE EXCEPTION 'The saved inspection changed. Refresh it before signing.' USING ERRCODE='WF409'; END IF;
+    doc:=webos_property.work_document(entry);
+    SELECT * INTO STRICT seen FROM webos_property.vacant_row(c,doc);
+    IF jsonb_array_length(entered) IS DISTINCT FROM jsonb_array_length(seen.inspection->'areas')
+        OR EXISTS(
+            SELECT FROM jsonb_array_elements(entered) WITH ORDINALITY a(row,n)
+            WHERE jsonb_typeof(row) IS DISTINCT FROM 'object'
+                OR row->>'name' IS DISTINCT FROM seen.inspection#>>ARRAY['areas',(n-1)::text,'name']
+                OR coalesce(row->>'condition','') NOT IN ('good','fair','poor','damaged')
+                OR jsonb_typeof(row->'notes') IS DISTINCT FROM 'string' OR length(row->>'notes')>4000
+        ) THEN RAISE EXCEPTION 'Rate every scheduled area and keep each note within 4000 characters' USING ERRCODE='22023'; END IF;
+    SELECT jsonb_agg(base||jsonb_build_object('condition',rated->>'condition','notes',btrim(rated->>'notes')) ORDER BY n)
+        INTO STRICT areas
+    FROM jsonb_array_elements(entered) WITH ORDINALITY a(rated,n)
+    CROSS JOIN LATERAL (SELECT seen.inspection#>ARRAY['areas',(n-1)::text] AS base) original;
+    comparison:=webos_property.vacant_previous(seen.lists,seen.inspection);
+    actual:=clock_timestamp();
+    stamp:=webos_field_service.completion_stamp(actual);
+    report:=seen.inspection||jsonb_build_object('status','completed','completedOn',(actual AT TIME ZONE 'UTC')::date,
+        'updatedAt',stamp,'areas',areas,'signedFieldVisit',assignment);
+    IF follow_up IS NOT NULL THEN
+        SELECT e INTO issue FROM jsonb_array_elements(areas) e WHERE e->>'name'=follow_up;
+        IF NOT FOUND OR issue->>'condition' NOT IN ('poor','damaged') OR nullif(issue->>'notes','') IS NULL THEN
+            RAISE EXCEPTION 'Describe the issue in the poor or damaged area before assigning follow-up' USING ERRCODE='22023'; END IF;
+        PERFORM FROM webos_teams.member m JOIN webos_identity.account a ON a.subject=m.subject AND NOT a.disabled
+        WHERE (m.business,m.subject,m.role)=(c.business,c.technician,'worker') FOR SHARE OF m,a;
+        IF NOT FOUND THEN RAISE EXCEPTION 'The follow-up technician is no longer on the team' USING ERRCODE='42501'; END IF;
+        PERFORM FROM webos_teams.project_grant g WHERE (g.business,g.project,g.subject,g.command)=
+            (c.business,c.project,c.technician,'property-management.complete-work-order') FOR SHARE;
+        IF NOT FOUND THEN RAISE EXCEPTION 'The manager must authorize a follow-up technician' USING ERRCODE='42501'; END IF;
+        IF EXISTS(SELECT FROM jsonb_array_elements(seen.lists->'workOrders') w WHERE w->>'id'=assignment::text) THEN
+            RAISE EXCEPTION 'Work order identity already exists' USING ERRCODE='WF409'; END IF;
+        SELECT coalesce(max((w->>'number')::bigint),0)+1 INTO number
+        FROM jsonb_array_elements(seen.lists->'workOrders') w WHERE w->>'number' ~ '^[0-9]{1,12}$';
+        work:=jsonb_build_object('id',assignment,'number',number,'title',left(follow_up||' · vacant property follow-up',120),
+            'description',issue->>'notes','propertyId',c.property,'unitId',c.unit,'priority',
+            CASE WHEN issue->>'condition'='damaged' THEN 'urgent' ELSE 'normal' END,
+            'entry','call','status','assigned','items','[]'::jsonb,'createdAt',stamp,'updatedAt',stamp,
+            'inspectionId',c.inspection,'inspectionArea',follow_up,'signedFieldVisit',assignment,
+            'signedAssignee',(SELECT username FROM webos_identity.account WHERE subject=c.technician));
+        doc:=jsonb_set(doc,seen.path||'workOrders',coalesce(seen.lists->'workOrders','[]')||jsonb_build_array(work),true);
+        report:=report||jsonb_build_object('vacantFollowUp',assignment,'vacantFollowUpArea',follow_up);
+        INSERT INTO webos_property.assignment VALUES(c.business,c.project,c.book,assignment::text,c.technician);
+    END IF;
+    doc:=jsonb_set(doc,seen.path||ARRAY['inspections',seen.slot],report,false);
+    field_receipt:=webos_field_service.complete_visit(c.business,assignment,nonce,field_expected);
+    SELECT f.revision INTO STRICT signed_field FROM webos_field_service.visit_receipt s
+    JOIN webos_exchange.file_revision f ON f.revision=s.accepted
+    WHERE s.assignment=vacant_submit.assignment AND s.request_id=nonce
+        AND f.item::text||'.'||f.ordinal=field_receipt->>'acceptedRevision';
+    edition:=entry.ordinal+1;
+    SELECT * INTO STRICT spec FROM webos_files.project_codec WHERE codec='property-management/1-json-1';
+    payload:=webos_files.write_generated(spec,entry.subject,entry.id,edition,doc);
+    length:=octet_length(payload);
+    IF length>33554432 THEN RAISE EXCEPTION 'Project exceeds 32 MiB' USING ERRCODE='22023'; END IF;
+    PERFORM webos_files.check_quota(entry.subject,length-entry.size,0);
+    INSERT INTO webos_files.revision(subject,id,ordinal,digest,actor,accepted_at,codec,export_size)
+        VALUES(entry.subject,entry.id,edition,encode(sha256(payload),'hex'),who,actual,spec.codec,length);
+    inspected:=webos_exchange.reference(entry.subject,entry.id,entry.ordinal);
+    next_ref:=webos_exchange.reference(entry.subject,entry.id,edition);
+    INSERT INTO webos_property.vacant_receipt(visit,request_id,submitted,inspected,accepted,field_accepted,previous,areas,follow_up,work_number)
+        VALUES(assignment,nonce,input,inspected,next_ref,signed_field,comparison,areas,follow_up,number);
+    RETURN webos_property.vacant_open(assignment);
+END $$;
+
+CREATE FUNCTION webos_property.vacant_csv_cell(value text) RETURNS text
+LANGUAGE sql IMMUTABLE SET search_path=pg_catalog AS $$
+    SELECT '"'||replace(CASE WHEN value ~ '^[[:space:]]*[=+@-]' OR value ~ '^[\t\r\n]'
+        THEN ''''||value ELSE coalesce(value,'') END,'"','""')||'"'
+$$;
+
+CREATE FUNCTION webos_property.vacant_offer(assignment uuid) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+DECLARE c webos_property.vacant_check; r webos_property.vacant_receipt; envelope uuid; content bytea;
+    digest text; original_key text:='vacant-history/'||assignment::text;
+    header text:='Place,Visit date,Area,Previous visit,Previous condition,Current condition,Observation,Worker,Field Service revision,Property Management revision,Work order,Assigned technician';
+BEGIN
+    PERFORM pg_advisory_xact_lock(4831,0);
+    SELECT * INTO c FROM webos_property.vacant_check WHERE visit=assignment;
+    IF NOT FOUND OR c.manager IS DISTINCT FROM webos_teams.manager(c.business) THEN
+        RAISE EXCEPTION 'Supervising manager required' USING ERRCODE='42501'; END IF;
+    SELECT * INTO r FROM webos_property.vacant_receipt WHERE visit=assignment;
+    IF NOT FOUND THEN RAISE EXCEPTION 'The worker must sign the inspection first' USING ERRCODE='WF409'; END IF;
+    IF r.offer IS NOT NULL THEN RETURN webos_exchange.receipt(r.offer); END IF;
+    PERFORM FROM webos_identity.account a WHERE a.subject=c.recipient AND NOT a.disabled FOR SHARE;
+    IF NOT FOUND THEN RAISE EXCEPTION 'Owner account unavailable' USING ERRCODE='42501'; END IF;
+    SELECT convert_to(header||E'\r\n'||string_agg(lines.row,E'\r\n' ORDER BY v.day,p.ordinal,area.n)||E'\r\n','UTF8')
+    INTO content
+    FROM webos_property.vacant_check v JOIN webos_property.vacant_receipt s USING(visit)
+    JOIN webos_exchange.file_revision p ON p.revision=s.accepted
+    JOIN webos_exchange.file_revision f ON f.revision=s.field_accepted
+    JOIN webos_identity.account worker ON worker.subject=v.worker
+    JOIN webos_identity.account tech ON tech.subject=v.technician
+    CROSS JOIN LATERAL jsonb_array_elements(s.areas) WITH ORDINALITY area(data,n)
+    LEFT JOIN LATERAL (SELECT e FROM jsonb_array_elements(s.previous->'areas') e
+        WHERE lower(btrim(e->>'name'))=lower(btrim(area.data->>'name')) LIMIT 1) prior ON true
+    CROSS JOIN LATERAL (SELECT string_agg(webos_property.vacant_csv_cell(cell),',' ORDER BY pos) AS row
+        FROM unnest(ARRAY[v.place,v.day::text,area.data->>'name',s.previous->>'date',prior.e->>'condition',
+            area.data->>'condition',area.data->>'notes',worker.username,f.item::text||'.'||f.ordinal,p.item::text||'.'||p.ordinal,
+            CASE WHEN area.data->>'name'=s.follow_up THEN 'WO-'||s.work_number END,
+            CASE WHEN area.data->>'name'=s.follow_up THEN tech.username END]) WITH ORDINALITY AS cells(cell,pos)) lines
+    WHERE (v.manager,v.item,v.book,v.property,v.recipient)=(c.manager,c.item,c.book,c.property,c.recipient)
+      AND v.unit IS NOT DISTINCT FROM c.unit AND v.day<=c.day;
+    digest:=encode(sha256(content),'hex');
+    INSERT INTO webos_files.content VALUES(digest,content) ON CONFLICT DO NOTHING;
+    INSERT INTO webos_exchange.original VALUES(r.accepted,original_key,digest);
+    INSERT INTO webos_exchange.offer(channel,sender,recipient,request_id,origin,label)
+        VALUES('records',c.manager,c.recipient,gen_random_uuid(),r.accepted,left('Vacant property history · '||c.place,160))
+        RETURNING id INTO envelope;
+    INSERT INTO webos_exchange.payload(offer,pos,filename,source,original_key)
+        VALUES(envelope,1,'Vacant property history '||c.day||' '||left(assignment::text,8)||'.csv',r.accepted,original_key);
+    UPDATE webos_property.vacant_receipt SET offer=envelope WHERE visit=assignment;
+    RETURN webos_exchange.receipt(envelope);
+END $$;
+
+REVOKE ALL ON FUNCTION webos_property.vacant_places(jsonb),webos_property.vacant_previous(jsonb,jsonb),
+    webos_property.vacant_entry(text,uuid),webos_property.vacant_visit_choices(text,uuid),
+    webos_property.vacant_row(webos_property.vacant_check,jsonb),webos_property.vacant_csv_cell(text),
+    webos_property.vacant_options(uuid,uuid,text),webos_property.vacant_bind(uuid,uuid,text,text,text,uuid,text,text),
+    webos_property.vacant_view(boolean),webos_property.vacant_open(uuid),
+    webos_property.vacant_submit(uuid,uuid,text,text,jsonb,text),webos_property.vacant_offer(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION webos_property.vacant_options(uuid,uuid,text),webos_property.vacant_bind(uuid,uuid,text,text,text,uuid,text,text),
+    webos_property.vacant_view(boolean),webos_property.vacant_open(uuid),
+    webos_property.vacant_submit(uuid,uuid,text,text,jsonb,text),webos_property.vacant_offer(uuid) TO :"files_role";
+COMMIT;

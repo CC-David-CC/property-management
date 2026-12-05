@@ -64,6 +64,7 @@ export function render(ctx) {
     };
 
     const areaRow = (a, i) => {
+      const followUp = ins.vacantFollowUpArea === a.name && ins.vacantFollowUp;
       const notes = textarea({ value: a.notes || '', rows: 2, placeholder: 'Notes', 'aria-label': `${a.name} notes` });
       notes.dataset.fk = `notes-${i}`;
       notes.addEventListener('change', () => save((x) => (x.areas[i].notes = notes.value), `notes-${i}`));
@@ -85,7 +86,8 @@ export function render(ctx) {
           change && change.change === 'worse' ? h('span.change.worse', icon('trending-down', 13), `Was ${CONDITION_LABEL[change.before].toLowerCase()}`) : null,
           change && change.change === 'better' ? h('span.change.better', icon('trending-up', 13), `Was ${CONDITION_LABEL[change.before].toLowerCase()}`) : null,
           h('div.grow'),
-          bad ? h('a.btn.sm.ghost', { href: `#/work-orders/new?${new URLSearchParams({ ...(ins.unitId ? { unitId: ins.unitId } : { propertyId: ins.propertyId }), title: `${a.name}: repair after ${inspectionTypeLabel(ins.type).toLowerCase()} inspection` })}` }, icon('wrench', 14), 'Work order') : null,
+          followUp ? h('a.btn.sm.ghost', { href: `#/work-orders/${followUp}` }, icon('wrench', 14), 'Assigned work order')
+            : bad ? h('a.btn.sm.ghost', { href: `#/work-orders/new?${new URLSearchParams({ ...(ins.unitId ? { unitId: ins.unitId } : { propertyId: ins.propertyId }), title: `${a.name}: repair after ${inspectionTypeLabel(ins.type).toLowerCase()} inspection` })}` }, icon('wrench', 14), 'Work order') : null,
           h('button.icon-btn.sm', { type: 'button', 'aria-label': `Remove ${a.name}`, onClick: () => removeArea(i) }, icon('trash', 15)),
         ),
         seg,

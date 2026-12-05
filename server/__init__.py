@@ -33,6 +33,14 @@ PROJECT_FIELDS = {
     'project-open': ('project', 'expectedRevision'),
     'project-save': ('project', 'title', 'expectedRevision', 'data'),
 }
+VACANT_FIELDS = {
+    'vacant-view': ('manager',),
+    'vacant-options': ('business', 'project', 'revision'),
+    'vacant-bind': ('business', 'project', 'revision', 'book', 'inspection', 'visit', 'technician', 'owner'),
+    'vacant-open': ('visit',),
+    'vacant-submit': ('visit', 'requestId', 'revision', 'fieldRevision', 'areas', 'followUp'),
+    'vacant-offer': ('visit',),
+}
 MAX_PROJECT_BYTES = 32 * 1024 * 1024
 
 
@@ -91,10 +99,58 @@ def project_request(store, principal, request):
     return project_receipt(row)
 
 
+def account_id(value):
+    if not isinstance(value, str) or not value.startswith('user:'):
+        raise Denied('Expected a WebOS account ID')
+    uuid(value[5:])
+    return value
+
+
+def vacant_request(store, principal, request):
+    op = request['operation']
+    exact(request, ['resource', 'operation', *VACANT_FIELDS[op]])
+    if op == 'vacant-view':
+        manager = request['manager']
+        if type(manager) is not bool:
+            raise Denied('Choose an inspection view')
+        args = (manager,)
+    elif op in ('vacant-options', 'vacant-bind'):
+        args = (uuid(request['business']), uuid(request['project']), request['revision'])
+        if op == 'vacant-bind':
+            args += (identifier(request['book']), identifier(request['inspection']), uuid(request['visit']),
+                     account_id(request['technician']), account_id(request['owner']))
+    elif op == 'vacant-submit':
+        areas, follow = request['areas'], request['followUp']
+        if not isinstance(areas, list) or not 1 <= len(areas) <= 100 or any(
+            not isinstance(area, dict) or set(area) != {'name', 'condition', 'notes'} or
+            any(not isinstance(value, str) or '\x00' in value or len(value) > 4000 for value in area.values())
+            for area in areas
+        ):
+            raise Denied('Expected an area name, condition and observation for each scheduled area')
+        if follow is not None and (not isinstance(follow, str) or '\x00' in follow or not 1 <= len(follow) <= 4000):
+            raise Denied('Choose an area that needs follow-up')
+        args = (uuid(request['visit']), uuid(request['requestId']), request['revision'], request['fieldRevision'],
+                json.dumps(areas), follow)
+    else:
+        args = (uuid(request['visit']),)
+    for key in ('revision', 'fieldRevision'):
+        if key in request and (not isinstance(request[key], str) or
+                               not re.fullmatch(r'[0-9a-f-]{36}\.[1-9][0-9]{0,18}', request[key])):
+            raise Denied('Expected an accepted project revision')
+    # Both the function name and parameter count come from the fixed API above.
+    function = op.replace('-', '_')
+    placeholders = ','.join(['%s'] * len(args))
+    with store.tree(principal) as db:
+        row = db.execute(f'SELECT webos_property.{function}({placeholders})', args).fetchone()
+    return {'result': row[0]}
+
+
 def dispatch(store, principal, request):
     op = request.get('operation')
     if op in PROJECT_FIELDS:
         return project_request(store, principal, request)
+    if op in VACANT_FIELDS:
+        return vacant_request(store, principal, request)
     if op not in FIELDS:
         raise Denied('Unknown maintenance operation')
     exact(request, ['resource', 'operation', *FIELDS[op]])

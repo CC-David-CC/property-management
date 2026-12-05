@@ -215,7 +215,7 @@ export async function installTeamMaintenance(studio, context, signal, projectSto
           }
           sourceBook.onchange=targetBook.onchange=accountsForBooks;
           body.replaceChildren(element('h3',vendor?'Vendor posting accounts':'Rent posting accounts'),field('Property book',sourceBook),field('Accounting book',targetBook),
-            element('p',vendor?'Map accounts payable, the payment bank and the accounts used for bill items. New bills and payments post after setup. Confirm the destination already includes any opening payables.':'Map the accounts used for rent charges and receipts. Posting begins with the next saved transaction.'),
+            element('p',vendor?'Map accounts payable, the payment bank and the accounts used for bill items. New bills and payments post after setup. Confirm the destination already includes any opening payables.':'Map receivables, rent, and the accounts for security deposits and refunds. Posting begins with the next saved transaction.'),
             accounts,field('Shared bank reference domain (optional)',domain),button('Start '+family+' posting',async () => {
               checkBinding(binding);
               const mapping=Object.fromEntries([...accounts.querySelectorAll('select')].filter(sel => sel.value)

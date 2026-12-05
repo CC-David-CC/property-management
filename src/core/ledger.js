@@ -44,6 +44,8 @@ export function kindLabel(kind) {
 const int = (v) => Math.round(Number(v) || 0);
 const sum = (arr, f = (x) => x) => arr.reduce((s, x) => s + f(x), 0);
 
+export const heldDeposit = (credited, unpaid) => Math.max(0, credited - Math.max(0, unpaid));
+
 export function isBalanced(tx) {
   if (!Array.isArray(tx?.lines) || tx.lines.length < 2) return false;
   let total = 0n;
@@ -360,7 +362,7 @@ export function computeIndex(transactions) {
     // A deposit is held once it is paid: charging it credits the liability,
     // but whatever the tenant still owes on it has not been collected.
     l.depositsCharged = l.deposits;
-    l.deposits = Math.max(0, l.deposits - Math.max(0, l.byAccount.get(ACC.depositsHeld) || 0));
+    l.deposits = heldDeposit(l.deposits, l.byAccount.get(ACC.depositsHeld) || 0);
     l.lines.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
   }
   for (const b of bills.values()) b.balance = b.total - b.paid;

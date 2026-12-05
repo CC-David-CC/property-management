@@ -5,7 +5,7 @@
  */
 import { ACC } from '../../core/accounts.js';
 import { diffDays, addDays, parseISODate } from '../../core/dates.js';
-import { computeIndex, leaseEffect } from '../../core/ledger.js';
+import { computeIndex, heldDeposit, leaseEffect } from '../../core/ledger.js';
 
 export const AGING_BUCKETS = [
   { id: 'current', label: '0 to 30 days', max: 30 },
@@ -53,12 +53,25 @@ const byDate = (a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : (a.create
 export function ledgerRows(transactions, leaseId) {
   const rows = [];
   let balance = 0;
+  let depositCredits = 0;
+  let depositUnpaid = 0;
+  let deposit = 0;
   for (const tx of transactions.filter((t) => t.leaseId === leaseId || t.lines?.some((l) => l.leaseId === leaseId)).sort(byDate)) {
     const effect = tx.voided ? 0 : leaseEffect(tx, leaseId);
-    // Moving prepaid rent onto a charge does not change what is owed.
-    if (!tx.voided && !effect && tx.kind === 'apply-prepayment') continue;
     balance += effect;
-    rows.push({ tx, effect, charge: effect > 0 ? effect : 0, credit: effect < 0 ? -effect : 0, balance });
+    if (!tx.voided) {
+      for (const line of tx.lines) {
+        if (line.leaseId !== leaseId) continue;
+        if (line.accountId === ACC.depositsHeld) depositCredits -= line.amount;
+        if (line.accountId === ACC.ar && line.forAccountId === ACC.depositsHeld) depositUnpaid += line.amount;
+      }
+    }
+    const held = heldDeposit(depositCredits, depositUnpaid);
+    // Applying a prepayment can collect a deposit without changing what is owed.
+    if (!tx.voided && !effect && held === deposit && tx.kind === 'apply-prepayment') continue;
+    rows.push({ tx, effect, charge: effect > 0 ? effect : 0, credit: effect < 0 ? -effect : 0, balance,
+      depositChange: held - deposit, depositHeld: held });
+    deposit = held;
   }
   return rows;
 }

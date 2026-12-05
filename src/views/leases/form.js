@@ -120,6 +120,7 @@ export function render(ctx) {
   const start = textInput({ type: 'date', value: base.start, required: true });
   const end = textInput({ type: 'date', value: existing ? existing.end || '' : addDays(addMonths(base.start, termMonths), -1) });
   const signed = textInput({ type: 'date', value: existing?.signedOn || (applicant || renewing ? today : '') });
+  const contract = textInput({ value: existing?.contractReference || '', maxlength: 240 });
   let endTouched = !!existing;
   const endField = field('End date', end, { hint: `Set ${termMonths} months from the start` });
   const termNote = h('p.subtle.lf-note');
@@ -316,7 +317,8 @@ export function render(ctx) {
     { novalidate: true },
     error,
     section('Unit', 'door', h('div.form-grid', field('Property', property, { required: true }), unitField), occupancyNote, scope.node),
-    section('Term', 'calendar-range', h('div.form-grid', field('Lease type', type), field('Signed on', signed)), h('div.form-grid', field('Start date', start, { required: true }), endField), termNote),
+    section('Term', 'calendar-range', h('div.form-grid', field('Lease type', type), field('Signed on', signed)),
+      h('div.form-grid', field('Start date', start, { required: true }), endField), field('Signed lease reference', contract), termNote),
     section(
       'Tenants',
       'users',
@@ -481,6 +483,7 @@ export function render(ctx) {
       start: start.value,
       end: leaseEnd,
       signedOn: signed.value || null,
+      ...(contract.value.trim() || latest?.contractReference ? { contractReference: contract.value.trim() || null } : {}),
       deposit: deposit.cents,
       recurring,
       lateFee,

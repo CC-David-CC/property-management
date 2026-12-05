@@ -10,7 +10,7 @@ import { coversUnit } from './lease-spaces.js';
 import { isRental } from './space-use.js';
 import { ACC } from './accounts.js';
 import { addDays, diffDays, localDate } from './dates.js';
-import { billStatus, leaseBalanceAsOf, leaseEffect } from './ledger.js';
+import { billStatus, heldDeposit, leaseBalanceAsOf, leaseEffect } from './ledger.js';
 import { effectiveEnd, isExpiring, leaseStatus, monthlyRent, renewalStatus as leaseRenewalStatus, tenantName, unitLabel } from './leases.js';
 import { displayName, personName, primaryEmail, primaryPhone } from './format.js';
 import { OPEN_TASK, OPEN_WORK_ORDER } from './counts.js';
@@ -268,7 +268,7 @@ function depositsHeldByLease(store, date) {
   }
   // Only what was actually collected is held.
   const out = new Map();
-  for (const [leaseId, charged] of held) out.set(leaseId, Math.max(0, charged - Math.max(0, unpaid.get(leaseId) || 0)));
+  for (const [leaseId, charged] of held) out.set(leaseId, heldDeposit(charged, unpaid.get(leaseId) || 0));
   return out;
 }
 

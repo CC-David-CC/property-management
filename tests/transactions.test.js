@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { ACC } from '../src/core/accounts.js';
-import { buildCharge, buildPayment, buildCredit, buildApplyPrepayment, buildBill, computeIndex } from '../src/core/ledger.js';
+import { buildCharge, buildPayment, buildCredit, buildApplyPrepayment, buildBill, buildRefund, computeIndex } from '../src/core/ledger.js';
 import { agingBuckets, ledgerRows, accountSummary, proration, firstDueAfter, groupByVendor, journalDifference, owedRows, allocated } from '../src/views/transactions/logic.js';
 
 const lease = { id: 'L1', propertyId: 'P1', unitId: 'U1' };
@@ -48,6 +48,18 @@ describe('ledgerRows', () => {
     const rows = ledgerRows([charge('2026-09-01', 1000), { ...charge('2026-09-02', 999), voided: true }], 'L1');
     expect(rows).toHaveLength(2);
     expect(rows[1].balance).toBe(1000);
+  });
+
+  it('shows what was held after prepayment application and refund with no change in rent balance', () => {
+    const txs = [charge('2026-09-01', 1000, ACC.depositsHeld),
+      buildPayment({ lease, date: '2026-09-02', amount: 1000 }),
+      buildApplyPrepayment({ lease, date: '2026-09-03', items: [{ accountId: ACC.depositsHeld, amount: 1000 }] }),
+      buildRefund({ lease, date: '2026-09-04', amount: 600, fromAccountId: ACC.depositsHeld })];
+    const rows = ledgerRows(txs, lease.id);
+    expect(rows.map(r => [r.balance, r.depositChange, r.depositHeld])).toEqual([
+      [1000, 0, 0], [0, 0, 0], [0, 1000, 1000], [0, -600, 400],
+    ]);
+    expect(rows.at(-1).depositHeld).toBe(computeIndex(txs).lease(lease.id).deposits);
   });
 
   it('ignores other leases', () => {

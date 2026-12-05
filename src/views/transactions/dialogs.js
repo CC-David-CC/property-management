@@ -27,6 +27,7 @@ import {
   buildTransfer,
   billPaymentShares,
   billStatus,
+  computeIndex,
   kindLabel,
   suggestAllocation,
   txTotal,
@@ -43,6 +44,10 @@ import { reconciledIds } from '../../core/financials.js';
 const store = () => app.store;
 const accountsById = () => lookup.accountsById();
 const accName = (id) => lookup.account(id)?.name || 'Unknown account';
+
+function leasePositionOn(lease, date, excluding) {
+  return computeIndex(store().all('transactions').filter(t => t.date <= date && t.id !== excluding)).lease(lease.id);
+}
 
 // ---- Dialog scaffold -------------------------------------------------------------
 
@@ -438,14 +443,13 @@ export function refundDialog({ leaseId = null, txId = null } = {}) {
   const avail = h('p.subtle.tx-available', { 'aria-live': 'polite' });
   const available = () => {
     if (!lease) return 0;
-    const info = app.ledger().lease(lease.id);
-    const base = from === ACC.depositsHeld ? info.deposits : info.prepaid;
-    // When editing, what this refund already took comes back to its own source.
-    return base + (old && from === oldFrom ? txTotal(old) : 0);
+    const info = leasePositionOn(lease, when.value, old?.id);
+    return from === ACC.depositsHeld ? info.deposits : info.prepaid;
   };
   const refresh = () => {
     avail.textContent = lease ? `${money(available())} available to refund from ${from === ACC.depositsHeld ? 'the security deposit' : 'prepaid credit'}.` : '';
   };
+  when.addEventListener('change', refresh);
   const fromCtl = segmented({
     label: 'Refund from',
     value: from,
@@ -465,7 +469,7 @@ export function refundDialog({ leaseId = null, txId = null } = {}) {
   const setLease = (l) => {
     lease = l;
     if (!old) {
-      const info = app.ledger().lease(l.id);
+      const info = leasePositionOn(l, when.value);
       if (!info.prepaid && info.deposits) from = ACC.depositsHeld;
       amount.cents = available();
       payee.value = lookup.tenants(l.tenantIds).map(tenantName).join(', ');
@@ -513,11 +517,10 @@ export function applyDepositDialog({ leaseId = null, txId = null } = {}) {
   };
   const setLease = (l) => {
     lease = l;
-    const info = app.ledger().lease(l.id);
+    const info = leasePositionOn(l, when.value, old?.id);
     const owed = new Map(info.byAccount);
     owed.delete(ACC.depositsHeld);
-    if (old) for (const x of old.lines.filter((y) => y.accountId === ACC.ar)) owed.set(x.forAccountId, (owed.get(x.forAccountId) || 0) - x.amount);
-    cap = info.deposits + (old ? txTotal(old) : 0);
+    cap = info.deposits;
     const kept = keptBy(old);
     const rows = [...owed.entries()].filter(([id, v]) => v > 0 || kept.has(id));
     apply = applyTable({ owed: rows, label: 'Apply to charges', onChange: refresh, kept });
@@ -526,6 +529,7 @@ export function applyDepositDialog({ leaseId = null, txId = null } = {}) {
     else apply.suggest(Math.min(cap, rows.reduce((s, [, v]) => s + v, 0)));
     refresh();
   };
+  when.addEventListener('change', () => { if (lease) setLease(lease); });
   return txDialog({
     title: old ? 'Edit deposit application' : 'Apply security deposit',
     size: 'wide',

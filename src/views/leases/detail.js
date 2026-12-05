@@ -8,7 +8,8 @@ import { openDialog, confirmDialog, formDialog } from '../../ui/dialog.js';
 import { toast } from '../../ui/toast.js';
 import { navigate } from '../../ui/router.js';
 import { ACC, chargeableAccounts } from '../../core/accounts.js';
-import { kindLabel } from '../../core/ledger.js';
+import { computeIndex, kindLabel } from '../../core/ledger.js';
+import { downloadText, toCSV } from '../../core/csv.js';
 import { leaseStatus, daysLeft, effectiveEnd, monthlyRent, renewalStatus, newRecurring, tenantName, overlappingLease } from '../../core/leases.js';
 import { leaseTypeLabel } from '../../core/settings.js';
 import { addDays, addMonths } from '../../core/dates.js';
@@ -109,6 +110,7 @@ export function render(ctx) {
         ['Start', date(lease.start)],
         ['End', lease.type === 'at-will' ? 'Month to month' : lease.end ? date(lease.end) : null],
         ['Signed on', lease.signedOn ? date(lease.signedOn) : null],
+        ['Signed lease reference', lease.contractReference],
         ['Security deposit', lease.deposit ? money(lease.deposit) : null],
         ['Move-out', lease.moveOut?.date ? `${date(lease.moveOut.date)}${lease.moveOut.reason ? `, ${lease.moveOut.reason}` : ''}` : null],
         ['Notice given', lease.moveOut?.noticeDate ? date(lease.moveOut.noticeDate) : null],
@@ -271,6 +273,7 @@ export function render(ctx) {
       moreButton((btn) =>
         openMenu(btn, [
           { label: 'Export to CSV', icon: 'file-down', run: () => exportLedger(lease, rows) },
+          { label: 'Download tenant statement', icon: 'file-down', run: () => downloadStatement(lease) },
           { label: 'Print statement', icon: 'printer', run: () => printStatement(lease) },
         ]),
       ),
@@ -363,21 +366,62 @@ export function render(ctx) {
     ], rows);
   }
 
+  function statement(lease) {
+    const asOf = app.today(lease.propertyId);
+    const transactions = store.all('transactions').filter(t => !t.voided && t.date <= asOf);
+    const rows = ledgerRows(transactions, lease.id);
+    const account = computeIndex(transactions).lease(lease.id);
+    let overdueRent = 0;
+    for (const {tx} of rows) {
+      for (const line of tx.lines) {
+        if (line.leaseId === lease.id && line.accountId === ACC.ar && line.forAccountId === ACC.rent &&
+            (line.amount < 0 || (tx.dueDate || tx.date) < asOf)) overdueRent += line.amount;
+      }
+    }
+    return { asOf, rows, rent: monthlyRent(lease, asOf), arrears: Math.max(0, overdueRent),
+      deposits: account.deposits, balance: account.balance, revision: window.frameElement?.savedProjectReference?.() };
+  }
+
+  function downloadStatement(lease) {
+    const s = statement(lease);
+    const property = lookup.property(lease.propertyId);
+    downloadText(`tenant-statement-${lease.number || lease.id}-${s.asOf}.csv`, toCSV([
+      ['Tenant statement', lookup.leaseLabel(lease)],
+      ['Tenants', lookup.tenantNames(lease)], ['Lease reference', lease.id], ['As of', s.asOf],
+      ['Signed lease reference', lease.contractReference || ''], ['Property Management revision', s.revision || ''],
+      ['Property address', property?.address ? formatAddress(property.address) : ''],
+      ['Currency', app.settings().currency || 'USD'], ['Monthly rent', csvMoney(s.rent)], ['Rent arrears', csvMoney(s.arrears)],
+      ['Security deposit held', csvMoney(s.deposits)], ['Balance due', csvMoney(s.balance)], [],
+      ['Date', 'Transaction', 'Description', 'Reference', 'Due date', 'Charges', 'Payments and credits', 'Balance', 'Deposit change', 'Deposit held'],
+      ...s.rows.map(r => [r.tx.date, kindLabel(r.tx.kind), r.tx.memo || '', r.tx.ref || '', r.tx.dueDate || '', csvMoney(r.charge), csvMoney(r.credit),
+        csvMoney(r.balance), csvMoney(r.depositChange), csvMoney(r.depositHeld)]),
+    ]));
+  }
+
   async function printStatement(lease) {
     const m = await tx();
     const s = app.settings();
-    const rows = ledgerRows(store.all('transactions'), lease.id).filter((r) => !r.tx.voided);
-    const bal = rows.length ? rows[rows.length - 1].balance : 0;
+    const report = statement(lease);
+    const bal = report.balance;
     const property = lookup.property(lease.propertyId);
     m.printNode(
       h(
         'article.receipt.ls-statement',
-        h('header.receipt-head', h('div', h('div.receipt-company', s.company?.name || 'Property Management'), s.company?.address ? h('div.receipt-small', { style: { whiteSpace: 'pre-line' } }, s.company.address) : null), h('div.receipt-title', h('div', 'Tenant statement'), h('div.receipt-small', `As of ${date(app.today(lease.propertyId), { month: 'long', day: 'numeric', year: 'numeric' })}`))),
-        h('dl.receipt-meta', h('dt', 'Tenants'), h('dd', lookup.tenantNames(lease) || ''), h('dt', 'Property'), h('dd', lookup.leaseLabel(lease)), property?.address ? [h('dt', 'Address'), h('dd', formatAddress(property.address))] : null),
+        h('header.receipt-head', h('div', h('div.receipt-company', s.company?.name || 'Property Management'), s.company?.address ? h('div.receipt-small', { style: { whiteSpace: 'pre-line' } }, s.company.address) : null), h('div.receipt-title', h('div', 'Tenant statement'), h('div.receipt-small', `As of ${date(report.asOf, { month: 'long', day: 'numeric', year: 'numeric' })}`))),
+        h('dl.receipt-meta', h('dt', 'Tenants'), h('dd', lookup.tenantNames(lease) || ''), h('dt', 'Property'), h('dd', lookup.leaseLabel(lease)),
+          property?.address ? [h('dt', 'Address'), h('dd', formatAddress(property.address))] : null,
+          lease.contractReference ? [h('dt', 'Signed lease reference'), h('dd', lease.contractReference)] : null,
+          report.revision ? [h('dt', 'Property Management revision'), h('dd', report.revision)] : null,
+          h('dt', 'Monthly rent'), h('dd', money(report.rent)), h('dt', 'Rent arrears'), h('dd', money(report.arrears)),
+          h('dt', 'Security deposit held'), h('dd', money(report.deposits))),
         h(
           'table.receipt-lines',
-          h('thead', h('tr', h('th', 'Date'), h('th', 'Description'), h('th.r', 'Charges'), h('th.r', 'Payments'), h('th.r', 'Balance'))),
-          h('tbody', rows.map((r) => h('tr', h('td', date(r.tx.date)), h('td', [kindLabel(r.tx.kind), r.tx.memo].filter(Boolean).join(': ')), h('td.r', r.charge ? money(r.charge) : ''), h('td.r', r.credit ? money(r.credit) : ''), h('td.r', money(r.balance))))),
+          h('thead', h('tr', h('th', 'Date'), h('th', 'Description'), h('th.r', 'Charges'), h('th.r', 'Payments'),
+            h('th.r', 'Balance'), h('th.r', 'Deposit change'), h('th.r', 'Deposit held'))),
+          h('tbody', report.rows.map((r) => h('tr', h('td', date(r.tx.date)),
+            h('td', [kindLabel(r.tx.kind), r.tx.memo, r.tx.ref].filter(Boolean).join(' · ')),
+            h('td.r', r.charge ? money(r.charge) : ''), h('td.r', r.credit ? money(r.credit) : ''), h('td.r', money(r.balance)),
+            h('td.r', r.depositChange ? money(r.depositChange) : ''), h('td.r', money(r.depositHeld))))),
         ),
         h('div.receipt-amount', h('span', bal < 0 ? 'Credit balance' : 'Balance due'), h('strong', money(Math.abs(bal)))),
         s.receipts?.footer ? h('footer.receipt-foot', s.receipts.footer) : null,
@@ -458,6 +502,7 @@ export function render(ctx) {
       { label: 'Refund', icon: 'arrow-up-right', disabled: !(info.prepaid || info.deposits), run: () => tx().then((m) => m.refundDialog({ leaseId: lease.id })) },
       { label: 'Apply deposit', icon: 'vault', disabled: !info.deposits, run: () => tx().then((m) => m.applyDepositDialog({ leaseId: lease.id })) },
       { label: 'Print statement', icon: 'printer', run: () => printStatement(lease) },
+      { label: 'Download tenant statement', icon: 'file-down', run: () => downloadStatement(lease) },
       { separator: true },
       !lease.draft && status !== 'past' ? { label: 'Renew lease', icon: 'repeat', href: `#/leases/new?renews=${lease.id}` } : null,
       !lease.draft ? { label: lease.moveOut?.date ? 'Edit move-out' : 'Record move-out', icon: 'door', run: () => moveOutDialog(lease) } : null,

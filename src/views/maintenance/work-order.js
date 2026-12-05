@@ -59,12 +59,14 @@ export function render(ctx) {
         body: h(
           'div.stack',
           w.description ? h('p.pre-wrap', w.description) : h('p.subtle', 'No description.'),
+          w.restorationDecision ? h('p.pre-wrap', w.restorationDecision) : null,
           w.repairTicket && !done ? h('p.subtle', 'Accept the result in Resident repairs to complete this work order.') : null,
           kvList([
             ['Unit', w.unitId ? h('a', { href: `#/units/${w.unitId}` }, lookup.unitLabel(w.unitId)) : lookup.property(w.propertyId) ? h('a', { href: `#/properties/${w.propertyId}` }, lookup.property(w.propertyId).name) : null],
             ['Requested by', w.requestedBy ? tenantLink(w.requestedBy) : null],
             ['Resident repair ticket', w.repairTicket ? h('span', w.repairTicket) : null],
             ['Source inspection', w.inspectionId ? h('a', { href: `#/inspections/${w.inspectionId}` }, w.inspectionArea || 'Routine inspection') : null],
+            ['Restoration record', w.restorationLoss || null],
             ['Entry', h('span', ENTRY_LABEL[w.entry || 'allowed'], w.entryNotes ? h('span.subtle', ` · ${w.entryNotes}`) : null)],
             ['From task', task ? h('a', { href: `#/tasks/${task.id}` }, task.title) : null],
           ]),

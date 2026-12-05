@@ -1,4 +1,5 @@
 import {createAppProjectStore,mountBinaryStudio} from './binary-studio.mjs';
+import {installAssessments} from './assessments.mjs';
 import manifest from './app.json' with {type:'json'};
 
 const projectStore = createAppProjectStore({resource:manifest.id, name:manifest.name, maxBytes:32 * 1024 * 1024});
@@ -16,6 +17,7 @@ export function mount(host) {
     studio.ready.then(async () => {
       const context = await host.storage.workspaceFileContext();
       if (controller.signal.aborted || !context.valid()) return;
+      installAssessments(studio, context, controller.signal);
       const {installResidentRepairs} = await import('./resident-repairs.mjs');
       installResidentRepairs(studio, context, controller.signal, 'property');
       const {installVacantProperty} = await import('./vacant-property.mjs');

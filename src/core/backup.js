@@ -10,6 +10,7 @@ import { scopeError } from './lease-spaces.js';
 import { validSpaceRights } from './space-use.js';
 import { isBalanced } from './ledger.js';
 import { isPropertyTimeZone } from './dates.js';
+import { validPropertyCoordinates } from './coordinates.js';
 import { COLLECTIONS, logicalName, physicalName } from './store.js';
 
 // Record ids the store and the team server accept, and a real calendar date.
@@ -56,6 +57,8 @@ export function validateBackup(data) {
     if (coll === 'properties') {
       const invalidZone = good.find(p => p.timeZone != null && !isPropertyTimeZone(p.timeZone));
       if (invalidZone) return { ok: false, error: `Property "${invalidZone.id}" has an invalid time zone.` };
+      const invalidCoordinates = good.find(p => !validPropertyCoordinates(p.coordinates));
+      if (invalidCoordinates) return { ok: false, error: `Property "${invalidCoordinates.id}" has invalid coordinates.` };
     }
     if (coll === 'units' && good.some(unit => !validSpaceRights(unit.rights))) {
       return { ok: false, error: 'A unit has an invalid use register entry.' };

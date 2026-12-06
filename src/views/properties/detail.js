@@ -135,6 +135,7 @@ export function render(ctx) {
         kvList([
           ['Type', `${propertyTypeLabel(p.type)} (${propertyGroup(p.type).toLowerCase()})`],
           ['Address', h('span', formatAddress(p.address) || 'No address')],
+          ['Coordinates', p.coordinates ? `${p.coordinates.latitude}, ${p.coordinates.longitude}` : ''],
           ['Land or parcel reference', p.parcelReference || ''],
           ['Year built', p.yearBuilt ? String(p.yearBuilt) : ''],
           ['Manager', lookup.member(p.managerId)?.name || h('span.subtle', 'No manager assigned')],

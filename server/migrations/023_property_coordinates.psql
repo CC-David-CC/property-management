@@ -1,0 +1,17 @@
+BEGIN;
+
+-- Coordinates follow the source property through each accepted native edition.
+ALTER TABLE webos_property.record ADD CONSTRAINT property_coordinates CHECK (
+    CASE
+        WHEN collection<>'properties' OR NOT (remainder?'coordinates') OR (remainder->'coordinates')='null' THEN true
+        WHEN jsonb_typeof(remainder->'coordinates')='object'
+             AND jsonb_typeof(remainder#>'{coordinates,latitude}')='number'
+             AND jsonb_typeof(remainder#>'{coordinates,longitude}')='number' THEN
+            (remainder->'coordinates')-ARRAY['latitude','longitude']='{}'
+            AND (remainder#>>'{coordinates,latitude}')::numeric BETWEEN -90 AND 90
+            AND (remainder#>>'{coordinates,longitude}')::numeric BETWEEN -180 AND 180
+        ELSE false
+    END
+);
+
+COMMIT;

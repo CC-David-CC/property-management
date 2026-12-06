@@ -39,3 +39,27 @@ describe('ledger backups', () => {
     expect(validate({}, 'tx.2028-03').ok).toBe(false);
   });
 });
+
+describe('property coordinates', () => {
+  function properties(...records) {
+    return validateBackup({format: BACKUP_FORMAT, version: BACKUP_VERSION, collections: {properties: records}});
+  }
+
+  it('preserves a complete pair and accepts older properties without coordinates', () => {
+    const legacy = {id: 'unmapped'};
+    const mapped = {id: 'mapped', coordinates: {latitude: 0, longitude: -180}};
+    expect(properties(legacy, mapped).byCollection.properties).toEqual([legacy, mapped]);
+  });
+
+  it.each([
+    {latitude: 33},
+    {latitude: 91, longitude: 0},
+    {latitude: 0, longitude: -181},
+    {latitude: '33', longitude: 0},
+    {latitude: 33, longitude: 0, altitude: 2},
+  ])('rejects a damaged point %#', coordinates => {
+    expect(properties({id: 'site', coordinates})).toMatchObject({
+      ok: false, error: expect.stringContaining('invalid coordinates'),
+    });
+  });
+});

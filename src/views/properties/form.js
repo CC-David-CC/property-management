@@ -8,6 +8,7 @@ import { toast } from '../../ui/toast.js';
 import { PROPERTY_TYPES } from '../../core/settings.js';
 import { spaceUse } from '../../core/space-use.js';
 import { isPropertyTimeZone } from '../../core/dates.js';
+import { validPropertyCoordinates } from '../../core/coordinates.js';
 import { displayName } from '../../core/format.js';
 import { newId } from '../../core/ids.js';
 import { addressFields, bankSelect, memberSelect } from '../common.js';
@@ -50,6 +51,10 @@ export function render(ctx) {
   const addr = addressFields(draft.address || {}, { required: true });
   const parcel = textInput({ name: 'parcelReference', value: draft.parcelReference || '', maxlength: 160 });
   const country = textInput({ name: 'country', value: draft.address?.country, autocomplete: 'country-name' });
+  const latitude = textInput({ name: 'latitude', type: 'number', min: -90, max: 90, step: 'any',
+    value: draft.coordinates?.latitude });
+  const longitude = textInput({ name: 'longitude', type: 'number', min: -180, max: 180, step: 'any',
+    value: draft.coordinates?.longitude });
   const zones = new Set(['UTC', ...Intl.supportedValuesOf('timeZone')]);
   if (draft.timeZone) zones.add(draft.timeZone);
   const zone = select({
@@ -70,6 +75,7 @@ export function render(ctx) {
       h('div.form-grid', field('Property name', name, { span2: true, required: true }), field('Type', type), field('Year built', year)),
       nameError,
       h('div.form-grid', ...addr.node),
+      h('div.form-grid', field('Latitude', latitude), field('Longitude', longitude)),
       field('Land or parcel reference', parcel),
       h('div.form-grid', field('Country', country), field('Property time zone', zone, {
         hint: 'Used for the property’s lease dates and automatic posting.',
@@ -256,7 +262,9 @@ export function render(ctx) {
   form.append(h('div.rn-form-cols', h('div.stack', details), h('div.stack', management, unitsCard)), actions);
 
   const snapshot = () =>
-    JSON.stringify({ n: name.value, t: type.value, y: year.value, d: description.value, a: addr.value(), parcel: parcel.value, am: draft.amenities, o: draft.owners, m: manager.value, b: bank.value, r: reserve.value, u: units });
+    JSON.stringify({ n: name.value, t: type.value, y: year.value, d: description.value, a: addr.value(), parcel: parcel.value,
+      latitude: latitude.value, longitude: longitude.value, am: draft.amenities, o: draft.owners, m: manager.value,
+      b: bank.value, r: reserve.value, u: units });
   const initial = snapshot();
 
   form.addEventListener('submit', (e) => {
@@ -278,6 +286,13 @@ export function render(ctx) {
     if (zone.value && !isPropertyTimeZone(zone.value)) {
       toast('Choose a valid time zone.', { type: 'error' });
       zone.focus();
+      return;
+    }
+    const hasCoordinates = latitude.value || longitude.value || latitude.validity.badInput || longitude.validity.badInput;
+    const coordinates = hasCoordinates ? {latitude: latitude.valueAsNumber, longitude: longitude.valueAsNumber} : null;
+    if (!validPropertyCoordinates(coordinates)) {
+      toast('Enter both coordinates. Latitude must be between −90 and 90, and longitude between −180 and 180.', { type: 'error' });
+      (!latitude.value || !latitude.validity.valid ? latitude : longitude).focus();
       return;
     }
     const owners = draft.owners.filter((o) => o.ownerId);
@@ -316,6 +331,8 @@ export function render(ctx) {
       reserve: reserve.cents,
       singleUnit: existing ? (single && lookup.unitsOf(existing.id).length <= 1) || false : single,
     };
+    if (coordinates) rec.coordinates = coordinates;
+    else delete rec.coordinates;
     const savedRec = store.put('properties', rec);
     if (!existing) {
       if (single) store.put('units', { propertyId: savedRec.id, name: 'Home', beds: null, baths: null, sqft: null, marketRent: 0 });

@@ -18,6 +18,8 @@ export function mount(host) {
       const context = await host.storage.workspaceFileContext();
       if (controller.signal.aborted || !context.valid()) return;
       installAssessments(studio, context, controller.signal);
+      const {installBeneficiaryCustody} = await import('./beneficiary-custody.mjs');
+      installBeneficiaryCustody(studio,context,controller.signal,manifest.id);
       const {installVendorBillReview} = await import('./vendor-bill-review.mjs');
       installVendorBillReview(studio,context,controller.signal,manifest.id);
       const {installResidentRepairs} = await import('./resident-repairs.mjs');

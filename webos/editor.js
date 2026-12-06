@@ -99,6 +99,16 @@ window.mountJsonProject({app:'property-management',version:1,async prepare(doc,i
       draw();
       books.forEach(watch);
     },
+    openRecord({book,id}){
+      const selected=books.find(item=>item.id===book) || (book==='main' && books.length===1 ? books[0] : null);
+      if (!selected || !selected.store.all('properties').some(property=>property.id===id)) return false;
+      if (current!==selected) {
+        current=selected;
+        draw();
+      }
+      location.hash='#/properties/'+encodeURIComponent(id);
+      return true;
+    },
     dispose(){
       disposed=true;
       for(const stop of subscriptions) stop();
